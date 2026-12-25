@@ -299,7 +299,8 @@ func nitroContainerRun(template *core.TargetsContainerTemplate, name string, ses
 		"set -eu; chown 0:0 /tmp; chmod 1777 /tmp",
 	}).
 		WithPurpose("prepare the Nitro sandbox's /tmp").
-		WithStage(core.ProvisionStage{Kind: core.ProvisionStageProvisioning})
+		WithStage(core.ProvisionStage{Kind: core.ProvisionStageProvisioning}).
+		InContainer()
 	return []core.CommandSpec{run, tmp}, nil
 }
 

@@ -123,7 +123,8 @@ func InitializeContainerHome(locator *core.TargetsTargetLocator, executor core.C
 		command = core.CommandOverSSH(core.SshTrafficClassControl, command, ssh)
 	}
 	command = command.WithPurpose("initialize session container home").
-		WithStage(core.ProvisionStage{Kind: core.ProvisionStageProvisioning})
+		WithStage(core.ProvisionStage{Kind: core.ProvisionStageProvisioning}).
+		InContainer()
 	output, err := executor.Execute(&command)
 	if err != nil {
 		return err
