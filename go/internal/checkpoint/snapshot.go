@@ -876,7 +876,10 @@ type WorkspaceInventory struct {
 	// sourceDirectory is the checkout's own directory, not serialized (serde
 	// skip): a nested external worktree's differs from its place inside the
 	// clone.
-	sourceDirectory                string
+	sourceDirectory string
+	// unreadableModules are the admin directories of submodules whose folder
+	// cannot be searched; the structure audit treats them as handled.
+	unreadableModules              []string
 	Checkout                       CheckoutKey                     `json:"checkout"`
 	Untracked                      []UntrackedPath                 `json:"untracked"`
 	UntrackedStashes               []Scoped[SnapshotStashEntry]    `json:"untracked_stashes"`
@@ -5502,6 +5505,7 @@ func inventoryCollect(runner GitCommandRunner, checkout string, raw bool, nested
 		sourceDirectory:                checkout,
 		Checkout:                       key,
 		unreadable:                     unreadable,
+		unreadableModules:              submodules.unreadableModules,
 		Untracked:                      untracked,
 		NestedRepositories:             nestedRepositories,
 		UntrackedSubmoduleRegistration: registration,
@@ -5615,12 +5619,14 @@ func workspaceInventoryScoped(runner GitCommandRunner, checkout string, ownershi
 	}
 	roots := []string{checkout}
 	var modules []string
+	unreadableModules := slices.Clone(result.unreadableModules)
 	for _, module := range result.InitializedSubmodules {
 		modules = append(modules, gitJoin(checkout, module.Value.Path))
 	}
 	for _, nested := range result.Worktrees {
 		root := nested.Inventory.sourceDirectory
 		roots = append(roots, root)
+		unreadableModules = append(unreadableModules, nested.Inventory.unreadableModules...)
 		for _, module := range nested.Inventory.InitializedSubmodules {
 			modules = append(modules, gitJoin(root, module.Value.Path))
 		}
@@ -5637,7 +5643,7 @@ func workspaceInventoryScoped(runner GitCommandRunner, checkout string, ownershi
 	if raw {
 		result.Notices = append(result.Notices, rawNotice)
 	} else {
-		structure, err := inspectSnapshotGitStructure(runner, checkout, roots, modules)
+		structure, err := inspectSnapshotGitStructure(runner, checkout, roots, modules, unreadableModules)
 		if err != nil {
 			return WorkspaceInventory{}, err
 		}

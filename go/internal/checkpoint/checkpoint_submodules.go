@@ -396,7 +396,11 @@ func ensureInspected(output *GitOutput) error {
 // checkout.
 
 type snapshotSubmoduleInspection struct {
-	unreadable            *unreadableCheckoutError
+	unreadable *unreadableCheckoutError
+	// unreadableModules are the admin directories of registered submodules
+	// whose folder cannot be searched. Git cannot run inside such a folder to
+	// name its Git directory, so the structure audit takes them from here.
+	unreadableModules     []string
 	dirty                 []string
 	unregistered          []string
 	initialized           []SnapshotSubmodule
@@ -417,6 +421,22 @@ func (i *snapshotSubmoduleInspection) recordUnreadable(err error) bool {
 		i.unreadable = problem
 	}
 	return ok
+}
+
+// recordUnreadableModule names the admin directory of a registered submodule
+// whose folder cannot be searched. Git keeps a submodule's admin directory at
+// <gitdir>/modules/<name> of the checkout that holds the submodule, so the
+// path comes from that checkout, which Git can still run in.
+func (i *snapshotSubmoduleInspection) recordUnreadableModule(runner GitCommandRunner, checkout string, name string) error {
+	gitDir, _, err := gitDirectories(runner, checkout)
+	if err != nil {
+		return err
+	}
+	if gitDir, err = core.Canonicalize(gitDir); err != nil {
+		return err
+	}
+	i.unreadableModules = append(i.unreadableModules, gitJoin(gitJoin(gitDir, "modules"), name))
+	return nil
 }
 
 func inspectSnapshotSubmodules(runner GitCommandRunner, repository string, originOverride *string, managed bool) (snapshotSubmoduleInspection, error) {
@@ -510,6 +530,10 @@ func inspectSnapshotCheckout(runner GitCommandRunner, checkout string, prefix st
 		present, err := submoduleCheckedOut(checkout, path)
 		if err != nil {
 			if !inspection.recordUnreadable(err) {
+				return err
+			}
+			name, _ := config.name(path)
+			if err := inspection.recordUnreadableModule(runner, checkout, name); err != nil {
 				return err
 			}
 			continue
@@ -929,7 +953,7 @@ func (s *structuralInspection) admin(path string, root bool) error {
 	return nil
 }
 
-func inspectSnapshotGitStructure(runner GitCommandRunner, checkout string, roots []string, initializedModules []string) (snapshotGitStructure, error) {
+func inspectSnapshotGitStructure(runner GitCommandRunner, checkout string, roots []string, initializedModules []string, unreadableModules []string) (snapshotGitStructure, error) {
 	checkout, err := core.Canonicalize(checkout)
 	if err != nil {
 		return snapshotGitStructure{}, err
@@ -966,6 +990,9 @@ func inspectSnapshotGitStructure(runner GitCommandRunner, checkout string, roots
 		if err != nil {
 			return snapshotGitStructure{}, err
 		}
+		snapshotPathSetInsert(&inspection.handled, admin)
+	}
+	for _, admin := range unreadableModules {
 		snapshotPathSetInsert(&inspection.handled, admin)
 	}
 	// The private root admin is deleted even for a legacy linked checkout;

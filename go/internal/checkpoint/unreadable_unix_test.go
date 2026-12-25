@@ -666,6 +666,8 @@ func TestStatusAfterAWarningSkipsAHiddenSubmodule(t *testing.T) {
 
 // A submodule whose folder cannot be searched may hold changes, so the
 // submodule checks must not take it as never checked out (#2899).
+// Hard-won: #2921: the submodule's own module directory was reported as
+// unsupported Git state, which told the user to delete its repository.
 func TestSubmoduleChecksReportAnUnsearchableSubmoduleFolder(t *testing.T) {
 	if rerunUnprivileged(t) {
 		return
@@ -706,6 +708,12 @@ func TestSubmoduleChecksReportAnUnsearchableSubmoduleFolder(t *testing.T) {
 				return blocker.Kind.refusedKind() == "unreadable_checkout" && slices.Equal(blocker.Paths, []Scoped[string]{scoped(core.DefaultCheckoutKey(), tc.folder)})
 			}) {
 				t.Errorf("inventory blockers %v", inv.Blockers)
+			} else if slices.ContainsFunc(inv.Blockers, func(blocker InventoryBlocker) bool {
+				return blocker.Kind.refusedKind() == "unrepresented_git_state"
+			}) {
+				// The module directory belongs to the submodule, which the
+				// unreadable blocker already covers; deleting it loses commits.
+				t.Errorf("inventory blockers %v name the submodule's module directory as unsupported Git state", inv.Blockers)
 			}
 			_, err = CaptureLiveWorkspaceSnapshotWithCutoff(fileGit{}, r.checkout, filepath.Join(r.temp, "live"), nil, nil, nil, false, true)
 			unreadable("live capture", err)
