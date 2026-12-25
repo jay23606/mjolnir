@@ -976,6 +976,81 @@ func TestShutdownInterruptsAStopThatHangsAndLeavesItToTheNextDaemon(t *testing.T
 	}
 }
 
+// A failed start's stop takes the child's project memory sync slot, so it never
+// stops a worker whose startup sync is still running; it waits for the slot in
+// the startup queue's retry instead.
+func TestFailedSubagentStartDefersWhileLiveSyncHoldsSlot(t *testing.T) {
+	skipLocalBareOnWindows(t)
+	if !inIsolatedParkedTest(t) {
+		return
+	}
+	installIsolatedWriter(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*parkTestTimeout)
+	defer cancel()
+	workspace, err := store.CreateWorkspace("Failed start sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	parent := runtimeTestSession(parkTestParent, workspace.ID, core.SessionStateRunning)
+	if err := store.SaveSession(&parent); err != nil {
+		t.Fatal(err)
+	}
+	child := parkTestChild
+	workerRoot := filepath.Join(root, child)
+	stopMarker := filepath.Join(root, "stopped-"+child)
+	if err := os.MkdirAll(workerRoot, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	core.InstallScriptOnlyFake(workerRoot, "hel", "#!/bin/sh\nif [ \"$2\" = stop ]; then touch "+core.PosixQuote(stopMarker)+"; fi\n[ \"$2\" = liveness ] && echo running\nexit 0\n")
+	record := runtimeTestSession(child, workspace.ID, core.SessionStateError)
+	record.Target = core.TargetLocatorLocalBare{WorkerRoot: workerRoot}
+	relation := runtimeTestSubagent(child, parkTestParent)
+	if err := store.SaveSubagentSession(&record, &relation); err != nil {
+		t.Fatal(err)
+	}
+	channels, err := sessionruntime.SpawnSessionManager(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(channels.Shutdown.Close)
+	loaded, err := controller.ControllerLoad()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery := channels.Control.SessionGate
+	upgrades := WorkerUpgradeCoordinatorSpawn(channels.Control, recovery)
+	state := runtimeStateNewWithControllerLoader(channels.Control, loaded, recovery, upgrades.Observer(), nil, controller.ControllerLoad)
+
+	// A startup sync of the child is running.
+	slot := state.sessionGate().ProjectMemorySyncSlot(child)
+	liveSync, _, ok := slot.StartTurn()
+	if !ok {
+		t.Fatal("the memory sync slot was not free")
+	}
+	cause := "startup rejected"
+	if _, err := state.stopIdleSubagent(ctx, child, &cause, nil); !errors.Is(err, core.ErrRetryScheduled) {
+		t.Fatalf("a failed start stop during a live sync = %v, want a retry scheduled", err)
+	}
+	if _, statErr := os.Stat(stopMarker); statErr == nil {
+		t.Fatal("the failed start's worker was stopped during a live sync")
+	}
+	liveSync.Release()
+
+	// Once the sync is over, the stop runs and releases the slot on exit.
+	if _, err := state.stopIdleSubagent(ctx, child, &cause, nil); errors.Is(err, core.ErrRetryScheduled) {
+		t.Fatalf("the failed start stop still deferred after the sync ended: %v", err)
+	}
+	if _, statErr := os.Stat(stopMarker); statErr != nil {
+		t.Fatalf("the failed start's worker was not stopped once the sync ended: %v", statErr)
+	}
+	free, _, ok := slot.StartTurn()
+	if !ok {
+		t.Fatal("the failed start stop left the memory sync slot held")
+	}
+	free.Release()
+}
+
 // A failed start's cleanup has no deadline, so a handoff must not wait for it.
 // Each command it runs leaves a log line, so a slow one can be found.
 func TestAHandoffDoesNotWaitForAHungStartupCleanup(t *testing.T) {

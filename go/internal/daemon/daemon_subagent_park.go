@@ -322,6 +322,14 @@ func (r *RuntimeState) stopIdleSubagent(ctx context.Context, childSessionID stri
 		// The startup queue owns this retry and reports it, so the lifecycle
 		// does not report each attempt as a failure of its own.
 		result, err = r.runLifecycle(ctx, childSessionID, lifecycleKindPark, func(ctx context.Context, state *RuntimeState, sessionID string, control LifecycleControl, admission core.SessionAdmission) (daemonLifecycleResult, error) {
+			// The child's startup sync may still be running, and a stop must not
+			// interrupt it (#2963). Take the slot as a housekeeping park does, and
+			// leave the retry to the startup queue while it is busy.
+			memory, free := state.sessionGate().ProjectMemorySyncSlot(sessionID).TryExclusive()
+			if !free {
+				return nil, core.RetryScheduled(errors.New("the sub-agent's project memory sync is still running"))
+			}
+			defer memory.Release()
 			stopped, err := work(ctx, state, sessionID, control, admission)
 			return stopped, core.RetryScheduled(err)
 		})
