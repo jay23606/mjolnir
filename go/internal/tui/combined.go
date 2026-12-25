@@ -614,12 +614,13 @@ func renderCombinedThemed(frame *chat.Frame, dashboard *DashboardState, chats ma
 		supportX = contentArea.Min.X
 	}
 	proportionalSupportHeight := area.Dy() / 4
-	_, syncing := dashboard.sessionsSyncLabel()
 	dimensions := [3]supportPaneDimensions{
 		{pane: SupportPaneSessions, dimensions: PaneDimensions{
 			minimized: minimizedSessionRows(area.Dy(), sessionsLayout.minimizedContentHeight()) +
-				sessionActionsHeight + dashboard.prioritySidebarRows(true) + combinedFlag(syncing) + 2,
-			full:        sessionsLayout.contentHeight(dashboard.prioritySidebarRows(false)) + 2 + combinedFlag(syncing),
+				sessionActionsHeight + dashboard.prioritySidebarRows(true) + 2,
+			// The sync line shares the session list's rows (see renderSessions),
+			// so it never raises the height the dashboard needs.
+			full:        sessionsLayout.contentHeight(dashboard.prioritySidebarRows(false)) + 2,
 			standardCap: area.Dy() / 3,
 		}},
 		{pane: SupportPaneTargets, dimensions: PaneDimensions{

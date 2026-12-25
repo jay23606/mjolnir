@@ -1053,3 +1053,30 @@ func combinedOptionStringDebug(value *string) string {
 	}
 	return "Some(" + core.RustDebugString(*value) + ")"
 }
+
+// TestSyncLineKeepsStackedDashboardFittingAt60x23 checks that the temporary
+// "Searching…" sync line does not raise the height the stacked dashboard needs.
+// The line shares the Sessions list's rows, so at 60x23 the dashboard still
+// draws with the line shown instead of "Terminal too small".
+func TestSyncLineKeepsStackedDashboardFittingAt60x23(t *testing.T) {
+	dashboard := dashboardWithSession(stoppedSession())
+	if out := strings.Join(drawn(dashboard, 60, 23), "\n"); strings.Contains(out, "Terminal too small") {
+		t.Fatalf("dashboard does not fit 60x23 with no filter:\n%s", out)
+	}
+
+	// Typing a search starts it, which adds the "Searching…" sync line.
+	*dashboard.sessionsFilter.Mut() = &SessionsFilter{Query: chat.TextInputFromValue("raise"), Editing: true}
+	if _, _, ok := dashboard.NextSessionsTextSearch(); !ok {
+		t.Fatal("a typed search starts")
+	}
+	if label, ok := dashboard.sessionsSyncLabel(); !ok || label != "Searching…" {
+		t.Fatalf("sync label = %q, %v; want the searching line", label, ok)
+	}
+	out := strings.Join(drawn(dashboard, 60, 23), "\n")
+	if strings.Contains(out, "Terminal too small") {
+		t.Fatalf("the sync line made the dashboard stop fitting 60x23:\n%s", out)
+	}
+	if !strings.Contains(out, "Searching…") {
+		t.Fatalf("the sync line is not drawn at 60x23:\n%s", out)
+	}
+}
