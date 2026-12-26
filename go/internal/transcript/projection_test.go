@@ -4669,3 +4669,73 @@ func TestAPendingQuestionKeepsItsWords(t *testing.T) {
 		t.Errorf("wording the question changed the session's own: %+v", held)
 	}
 }
+
+// The worker folds a command queued with InsertAtFront into the head of its
+// durable queue (a Move's quota continuation, submitted with SubmitFront).
+// The daemon's projection of the same events must list the queue in the
+// same order, prompts and configuration changes alike, or the dashboard
+// shows it wrong and order checks such as Move's queue confirmation fail.
+func TestTheProjectedQueueKeepsTheWorkerQueueOrder(t *testing.T) {
+	type queued struct {
+		commandID string
+		command   core.RelayCommand
+		front     bool
+	}
+	prompt := func(id string, front bool) queued { return queued{id, projectionPrompt(id), front} }
+	for _, check := range []struct {
+		name   string
+		queue  []queued
+		expect []string
+	}{
+		{"appended", []queued{prompt("a", false), prompt("b", false)}, []string{"a", "b"}},
+		{"one at the front", []queued{prompt("a", false), prompt("b", false), prompt("c", true)}, []string{"c", "a", "b"}},
+		{"each at the front", []queued{prompt("a", false), prompt("b", true), prompt("c", true)}, []string{"c", "b", "a"}},
+		{"configuration changes", []queued{
+			prompt("a", false),
+			{"model", core.RelayCommandSetConfig{Key: "model", Value: "large"}, true},
+			{"plan", core.RelayCommandSetSessionMode{ModeID: "plan"}, false},
+			{"restore", core.RelayCommandRestoreExecutionMode{}, true},
+			{"resume", core.RelayCommandResumeAfterQuota{}, true},
+		}, []string{"resume", "restore", "model", "a", "plan"}},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			worker := core.NewRelaySnapshot("queue-order")
+			daemon := core.MaterializedSessionEmpty("queue-order")
+			for i, entry := range check.queue {
+				next := projectionEvent(t, &daemon, core.RelayObservationCommandQueued{
+					CommandID: entry.commandID, Command: entry.command, CreatedAtMs: int64(i + 1), InsertAtFront: entry.front,
+				})
+				next.CommandID = &entry.commandID
+				projectionRedigest(t, &next)
+				if err := core.ApplyRelayEvent(&worker, &next); err != nil {
+					t.Fatal(err)
+				}
+				projectionApply(t, &daemon, next)
+			}
+			// A resubmitted command ID is answered from the ledger and
+			// records no event, so it can never move a queued entry.
+			last := check.queue[len(check.queue)-1]
+			machine := core.DispatchMachineBorrowed(&worker)
+			effects := core.DispatchStep(&machine, core.DispatchEventSubmit{CommandID: last.commandID, Command: last.command})
+			if reply, ok := effects[len(effects)-1].(core.DispatchEffectReply); !ok || reply.Err != nil {
+				t.Fatalf("resubmit effects = %#v", effects)
+			} else if _, duplicate := reply.Result.(core.SubmitResultDuplicate); !duplicate {
+				t.Fatalf("resubmit result = %#v", reply.Result)
+			}
+			workerOrder := make([]string, 0, len(worker.QueuedPrompts))
+			for _, entry := range worker.QueuedPrompts {
+				workerOrder = append(workerOrder, entry.CommandID)
+			}
+			daemonOrder := make([]string, 0, len(daemon.QueuedPrompts))
+			for _, entry := range daemon.QueuedPrompts {
+				daemonOrder = append(daemonOrder, entry.CommandID)
+			}
+			if !slices.Equal(workerOrder, check.expect) {
+				t.Errorf("worker queue = %q, want %q", workerOrder, check.expect)
+			}
+			if !slices.Equal(daemonOrder, workerOrder) {
+				t.Errorf("projected queue = %q, worker queue = %q", daemonOrder, workerOrder)
+			}
+		})
+	}
+}
