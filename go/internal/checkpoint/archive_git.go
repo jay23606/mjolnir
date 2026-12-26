@@ -699,6 +699,37 @@ func ReadGitRepositoryAbsence(runner GitCommandRunner, directory string, status 
 	return core.ReadGitRepositoryAbsence(status, stderr), nil
 }
 
+// LocalFileRead runs read, a read of this computer's file system made for
+// the Git work of runner. When runner's commands end with a context, the read
+// runs off the runtime (core.FileReadOffRuntime), so a caller whose context
+// ends is not held by a file system that stopped answering: ending the
+// context stops runner's Git, but not a stat or a symbolic link lookup. read
+// is then left to finish alone, so it must touch nothing but the paths it
+// reads. Its own error is returned with its value, so a read left behind
+// fails quietly.
+func LocalFileRead[T any](runner GitCommandRunner, name string, read func() (T, error)) (T, error) {
+	local, ok := runner.(localGitRunner)
+	if !ok {
+		return read()
+	}
+	ctx, here := local.runsHere()
+	if !here || ctx.Done() == nil {
+		return read()
+	}
+	type outcome struct {
+		value T
+		err   error
+	}
+	result, err := core.FileReadOffRuntime(ctx, name, func() (outcome, error) {
+		value, err := read()
+		return outcome{value, err}, nil
+	})
+	if err != nil {
+		return result.value, err
+	}
+	return result.value, result.err
+}
+
 // repositoryGit runs a Git command that needs a repository in directory. It
 // fails with notInGitRepositoryError when Git says directory is in none.
 func repositoryGit(runner GitCommandRunner, directory string, arguments []string, action string) ([]byte, error) {
@@ -952,6 +983,9 @@ func HasOriginRefs(runner GitCommandRunner, repository string) (bool, error) {
 // as `refs/mj/worktrees/<name>/review-baseline`.
 const worktreeReviewScopes = "refs/mj/worktrees/"
 
+// Tests replace sessionStartScopeSameDirectory to stall the read.
+var sessionStartScopeSameDirectory = sameDirectory
+
 // SessionStartScope is the name that scopes the session-start refs of the
 // worktree `repository` is. It is a name only: the ref it spells is no
 // longer written, and this reads and writes nothing in the repository.
@@ -965,7 +999,9 @@ func SessionStartScope(runner GitCommandRunner, repository string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	same, err := sameDirectory(gitDir, commonDir)
+	same, err := LocalFileRead(runner, "Git directories", func() (bool, error) {
+		return sessionStartScopeSameDirectory(gitDir, commonDir)
+	})
 	if err != nil {
 		return "", err
 	}
