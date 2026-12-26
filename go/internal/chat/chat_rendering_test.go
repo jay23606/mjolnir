@@ -291,17 +291,18 @@ func TestGoldenTranscriptMarkdownRender(t *testing.T) {
 		drawMarkdownLines(logicalLineLines(parsed), 60), referenceDetails)
 
 	// Open link, Copy link and their notices all use the recorded
-	// destination: what a reader cannot see, or a URL cannot hold as written,
-	// is percent-encoded, and the rest stays as written. A notice sanitizes
+	// destination: what a browser removes is removed, what a reader cannot
+	// see, or a URL cannot hold as written, is percent-encoded, and the rest
+	// stays as written. A notice sanitizes
 	// its line, so a destination it would change is named.
 	parsed = markdownLines(
 		"[esc](https://example.com/&#x1b;[31m)\n\n"+
-			"[after escape](https://example.com/%A&#x1b;)\n\n"+
-			"[breaks](https://exa&#10;mple.com/a&#13;b&#9;c)\n\n"+
+			"[after escape](https://example.com/%A&#x1b;x)\n\n"+
+			"[breaks](&#32;&#x1b;https://exa&#10;mple.com/a&#13;b&#9;c&#x1f;&#32;)\n\n"+
 			"[controls](https://example.com/a&#x7f;b&#x85;c&#0;d)\n\n"+
 			"[bidi](https://example.com/a&#x202e;b&#x200e;c&#x2066;d)\n\n"+
 			"[quoted](<https://example.com/a \"b\" \\<c\\>`d`>)\n\n"+
-			"[invisible](https://example.com/?q=a&#x2028;b&#xa0;c&#x200b;d)\n\n"+
+			"[invisible](https://example.com/?q=a&#x2028;b&#xa0;c&#x200b;d&#x34f;e&#xfe0f;f)\n\n"+
 			"[kept](https://[::1]:8080/a%20b/café|x\\\\y?a=1&b=2#sec)\n\n"+
 			"autolink <https://example.com/auto\u00a0b\u202ec>\n\n"+
 			"bare https://example.com/plain\u200bb\n\n"+

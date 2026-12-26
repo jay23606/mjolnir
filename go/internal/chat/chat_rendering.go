@@ -168,18 +168,23 @@ func (w *markdownWriter) pushSpan(span Span) {
 }
 
 // linkDestination is the one form of a link's destination that Open link,
-// Copy link and their notices use. It percent-encodes the UTF-8 bytes of
-// each rune a reader cannot see or a URL cannot hold as written: an invalid
-// byte, every rune strconv.IsPrint rejects (C0 and C1 controls, DEL,
-// bidirectional controls, zero-width characters, spaces other than U+0020,
-// line and paragraph separators), and the space, '"', '<', '>' and '`' of
-// the WHATWG fragment percent-encode set. The rest stays as written: '%' (so
-// "%20" is not encoded twice), the brackets of an IPv6 literal, '\', '|', and
-// the printable non-ASCII text of an IRI or a file name. A browser encodes
-// those runes the same way when it parses the URL, so the link still names
-// the same page, and core.SanitizeTerminalLine leaves the result unchanged,
-// so a notice shows exactly what opens or is copied.
+// Copy link and their notices use. It first removes what the WHATWG URL
+// parser removes before parsing: C0 controls and spaces at either end, and
+// every tab, line feed and carriage return. It then percent-encodes the
+// UTF-8 bytes of each rune a reader cannot see or a URL cannot hold as
+// written: an invalid byte, every rune strconv.IsPrint rejects (C0 and C1
+// controls, DEL, bidirectional controls, zero-width characters, spaces other
+// than U+0020, line and paragraph separators), the default-ignorable runes it
+// accepts (U+034F, variation selectors, Hangul fillers), and the space, '"',
+// '<', '>' and '`' of the WHATWG fragment percent-encode set. The rest stays
+// as written: '%' (so "%20" is not encoded twice), the brackets of an IPv6
+// literal, '\', '|', and the printable non-ASCII text of an IRI or a file
+// name. A browser treats the destination the same way when it parses the
+// URL, so the link still names the same page, and core.SanitizeTerminalLine
+// leaves the result unchanged, so a notice shows exactly what opens or is
+// copied.
 func linkDestination(destination string) string {
+	destination = urlTabOrNewline.Replace(strings.TrimFunc(destination, func(r rune) bool { return r <= ' ' }))
 	const hex = "0123456789ABCDEF"
 	var encoded strings.Builder
 	written := 0
@@ -187,7 +192,8 @@ func linkDestination(destination string) string {
 		r, size := utf8.DecodeRuneInString(destination[i:])
 		next := i + size
 		valid := r != utf8.RuneError || size > 1
-		if valid && strconv.IsPrint(r) && !strings.ContainsRune(" \"<>`", r) {
+		if valid && strconv.IsPrint(r) && !strings.ContainsRune(" \"<>`", r) &&
+			!unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) && !unicode.Is(unicode.Variation_Selector, r) {
 			i = next
 			continue
 		}
@@ -206,6 +212,10 @@ func linkDestination(destination string) string {
 	encoded.WriteString(destination[written:])
 	return encoded.String()
 }
+
+// urlTabOrNewline removes the ASCII tab or newline the WHATWG URL parser
+// removes from its input.
+var urlTabOrNewline = strings.NewReplacer("\t", "", "\n", "", "\r", "")
 
 func (w *markdownWriter) pushText(text string, style Style) {
 	if w.table != nil {
