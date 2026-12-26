@@ -1627,6 +1627,9 @@ func TestASubmoduleWhoseGitCannotBeReadIsUnreadable(t *testing.T) {
 		mode   os.FileMode
 		// dangling replaces sub/.git with a link to nothing.
 		dangling bool
+		// packHead packs the submodule's refs, so Git reads the branch its
+		// HEAD names from packed-refs.
+		packHead bool
 	}{
 		{name: "unreadable .git file"},
 		{name: ".git linked to an unreadable file outside", link: true},
@@ -1637,6 +1640,10 @@ func TestASubmoduleWhoseGitCannotBeReadIsUnreadable(t *testing.T) {
 		{name: ".git folder whose HEAD cannot be read", folder: true, locked: "HEAD"},
 		{name: ".git folder whose objects cannot be searched", folder: true, locked: "objects"},
 		{name: ".git folder whose refs cannot be searched", folder: true, locked: "refs"},
+		{name: ".git folder whose config cannot be read", folder: true, locked: "config"},
+		{name: ".git folder whose index cannot be read", folder: true, locked: "index"},
+		{name: ".git folder whose packed-refs cannot be read", folder: true, locked: "packed-refs"},
+		{name: ".git folder whose packed-refs holding the HEAD branch cannot be read", folder: true, locked: "packed-refs", packHead: true},
 		{name: "unlistable Git directory named by the .git file", gitdir: true},
 		{name: "unsearchable Git directory named by the .git file", gitdir: true, mode: 0o600},
 		{name: "Git directory named by the .git file below a folder that cannot be searched", gitdir: true, locked: ".."},
@@ -1644,6 +1651,10 @@ func TestASubmoduleWhoseGitCannotBeReadIsUnreadable(t *testing.T) {
 		{name: "Git directory named by the .git file whose HEAD cannot be read", gitdir: true, locked: "HEAD"},
 		{name: "Git directory named by the .git file whose objects cannot be searched", gitdir: true, locked: "objects"},
 		{name: "Git directory named by the .git file whose refs cannot be searched", gitdir: true, locked: "refs"},
+		{name: "Git directory named by the .git file whose config cannot be read", gitdir: true, locked: "config"},
+		{name: "Git directory named by the .git file whose index cannot be read", gitdir: true, locked: "index"},
+		{name: "Git directory named by the .git file whose packed-refs cannot be read", gitdir: true, locked: "packed-refs"},
+		{name: "Git directory named by the .git file whose packed-refs holding the HEAD branch cannot be read", gitdir: true, locked: "packed-refs", packHead: true},
 		{name: "Git directory named by a linked .git file, which cannot be searched", gitdir: true, link: true},
 		{name: "Git directory named by an absolute .git file, which cannot be searched", gitdir: true, locked: "."},
 		{name: "Git directory named through a link and then ..", gitdir: true, hop: true},
@@ -1653,6 +1664,9 @@ func TestASubmoduleWhoseGitCannotBeReadIsUnreadable(t *testing.T) {
 			r := newSnapRepo(t)
 			sub := addSubmodule(r, newSnapRepo(t))
 			snapMustDo(os.WriteFile(filepath.Join(sub, "file"), []byte("uncommitted\n"), 0o644))
+			if tc.packHead {
+				snapGit(sub, "pack-refs", "--all")
+			}
 			gitFile := filepath.Join(sub, ".git")
 			locked := gitFile
 			switch {
@@ -1772,7 +1786,9 @@ func TestASubmoduleWhoseGitCannotBeReadIsUnreadable(t *testing.T) {
 			// cannot open, so that is refused before Git compares; a scan
 			// that runs keeps Git's failure. Git compares past a readable
 			// .git file without reading the Git directory it names.
-			gitFileRefused := !tc.folder && !tc.gitdir && !tc.dangling && !tc.linkBelow
+			// Git also stops where it reads the commit of the submodule's
+			// HEAD from packed-refs and cannot.
+			gitFileRefused := !tc.folder && !tc.gitdir && !tc.dangling && !tc.linkBelow || tc.packHead
 			logged := &commandLog{}
 			_, err = gitScanTracked(logged, r.checkout, &GitCommand{Arguments: []string{"diff-files", "--no-such-option"}}, "probe")
 			_, refused := errors.AsType[*unreadableCheckoutError](err)

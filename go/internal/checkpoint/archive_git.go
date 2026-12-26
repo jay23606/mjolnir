@@ -3005,49 +3005,95 @@ func gitPathIsAbsolute(path string) bool {
 // read from the .git file in folder, name: a relative path is joined to
 // folder, where the system resolves "..", as for Git, through any link.
 // Contents Git cannot parse are left to the Git command that follows.
-func gitFileRefusal(folder string, contents []byte) error {
+func gitFileRefusal(folder string, contents []byte) (bool, error) {
 	named, ok, err := gitFilePointer(contents)
 	if err != nil || !ok || named == "" {
-		return nil
+		return false, nil
 	}
 	gitDir := named
 	if !gitPathIsAbsolute(named) {
 		gitDir = gitJoin(folder, named)
 	}
-	err = gitFolderRefusal(gitDir)
+	stopsScans, err := gitFolderRefusal(gitDir)
 	if lookup, ok := errors.AsType[*fs.PathError](err); ok {
 		err = fmt.Errorf("gitdir %s: %w", named, lookup.Err)
 	}
-	return err
+	return stopsScans, err
 }
 
 // gitFolderRefusal is the refused read, wrapping fs.ErrPermission, among
-// those Git makes before it takes the folder at path for a repository: it
-// opens HEAD and searches objects and refs, as Git's is_git_directory does.
-// Any other failure is left to the Git command that follows. Only a regular
-// HEAD is opened, so a pipe cannot block the check.
-func gitFolderRefusal(path string) error {
+// those Git makes of the folder at path as a submodule's repository. Git
+// takes the folder for a repository when it can open HEAD and search
+// objects and refs, as its is_git_directory does. It then reads packed-refs,
+// config and the index, and stops when it cannot read one that exists
+// (#3062). Any other failure, and a file that does not exist, is left to the
+// Git command that follows. Only regular files are opened, so a pipe cannot
+// block the check.
+//
+// stopsScans is whether the refusal also stops Git's scans of the checkout
+// that holds the submodule, even those told to ignore submodules: to compare
+// the gitlink, Git resolves the submodule's HEAD, and stops when that reads
+// packed-refs and cannot. Git reads packed-refs for the branch HEAD names
+// when the branch has no file of its own, or a folder in its place. A HEAD
+// Git cannot open makes the folder no repository, which the scans pass.
+func gitFolderRefusal(path string) (stopsScans bool, err error) {
 	// path can hold a link followed by "..", which the system resolves where
 	// the link leads, as it does for Git, so it is joined without cleaning.
-	head := gitJoin(path, "HEAD")
-	info, err := os.Stat(head)
-	if err == nil && info.Mode().IsRegular() {
-		var file *os.File
-		if file, err = os.Open(head); err == nil {
-			err = file.Close()
-		}
-	}
-	if errors.Is(err, fs.ErrPermission) {
-		return err
+	if err := openRegularGitFile(gitJoin(path, "HEAD")); errors.Is(err, fs.ErrPermission) {
+		return false, err
 	}
 	for _, folder := range []string{"objects", "refs"} {
 		// Looking up "." in a folder needs only search permission, which
 		// is what Git asks for.
 		if _, err := os.Stat(gitJoin(gitJoin(path, folder), ".")); errors.Is(err, fs.ErrPermission) {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	for _, file := range []string{"packed-refs", "config", "index"} {
+		if err := openRegularGitFile(gitJoin(path, file)); errors.Is(err, fs.ErrPermission) {
+			return file == "packed-refs" && headBranchIsPacked(path), err
+		}
+	}
+	return false, nil
+}
+
+// openRegularGitFile opens and closes the file at path, without reading it,
+// when it is a regular file: the index and packed-refs can be large.
+func openRegularGitFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+// headBranchIsPacked is whether Git reads the branch that HEAD in the Git
+// directory gitDir names from packed-refs: the branch has no file of its
+// own there, or a folder stands in its place.
+func headBranchIsPacked(gitDir string) bool {
+	headPath := gitJoin(gitDir, "HEAD")
+	info, err := os.Stat(headPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	head, err := os.ReadFile(headPath)
+	if err != nil {
+		return false
+	}
+	branch, ok := bytes.CutPrefix(head, []byte("ref:"))
+	if !ok {
+		return false
+	}
+	name, err := core.FromGitBytes(bytes.TrimSpace(branch))
+	if err != nil || name == "" {
+		return false
+	}
+	info, err = os.Stat(gitJoin(gitDir, name))
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
 }
 
 // hidingWorktreeFolder names the folder of the checkout that refuses the
@@ -4205,9 +4251,10 @@ type unreadableCheckoutError struct {
 	Folders  []string
 	Checkout string
 	Problems string
-	// gitFile is whether every folder is a submodule whose .git file Git
-	// cannot open, which also stops Git's scans of the checkout.
-	gitFile bool
+	// stopsScans is whether every folder is a submodule whose .git Git
+	// cannot read in a way that also stops Git's scans of the checkout: an
+	// unreadable .git file, or what gitFolderRefusal reports as stopsScans.
+	stopsScans bool
 }
 
 func (e *unreadableCheckoutError) Error() string {
@@ -4297,8 +4344,9 @@ type trackedChange struct {
 // assume-unchanged, so they are not looked up.
 //
 // Comparing the index with the disk, Git stops at a submodule whose .git
-// file it cannot open, even one it is told to ignore, so such a submodule is
-// refused as unreadable before Git runs (unreadableGitFiles). A failure of
+// file it cannot open, or whose HEAD it cannot resolve past packed-refs,
+// even one it is told to ignore, so such a submodule is refused as
+// unreadable before Git runs (unreadableGitFiles). A failure of
 // Git itself is always returned as Git's.
 func gitScanTracked(runner GitCommandRunner, checkout string, command *GitCommand, action string) (trackedScan, error) {
 	if err := unreadableGitFiles(runner, checkout, command.Env, action, false); err != nil {
