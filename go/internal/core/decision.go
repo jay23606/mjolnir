@@ -144,22 +144,14 @@ type DecisionCard struct {
 // escape sequences and other draw controls from every text a person reads.
 // An agent wrote those texts (the user's own questions too may be pasted),
 // and a sequence's payload would otherwise draw as visible text or reorder
-// what the person reads. The review root is drawn on one row, so each line
-// break or tab left in it becomes one space; its own spaces stay, so two
-// directories that differ only in spacing still read differently. It is
-// sanitized before the header takes its base name, so a "/" inside a
-// sequence cannot choose that name. IDs stay as received: they are answers and
-// keys, not labels. The card itself stays raw, because the daemon and `mj
-// api` serve it as written.
+// what the person reads. IDs stay as received: they are answers and keys,
+// not labels. So does the review root: it is the path of a review chain, not
+// text an agent writes, and its header shows its name with VisiblePath,
+// which escapes rather than deletes so the name still names one directory.
+// The card itself stays raw, because the daemon and `mj api` serve it as
+// written.
 func (c *DecisionCard) Drawn() DecisionCard {
 	drawn := *c
-	drawn.ReviewRoot = strings.Map(func(r rune) rune {
-		switch r {
-		case '\n', '\r', '\t', '\u2028', '\u2029':
-			return ' '
-		}
-		return r
-	}, SanitizeTerminalText(c.ReviewRoot))
 	drawn.ResponseNote = SanitizeTerminalText(c.ResponseNote)
 	drawn.Headline = SanitizeTerminalText(c.Headline)
 	drawn.Recommendation = SanitizeTerminalText(c.Recommendation)

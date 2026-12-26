@@ -1355,7 +1355,7 @@ func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
 	card := decisionFixtureCard("dec_esc", "d1")
 	card.Kind = core.DecisionCardKindReviewCheckin
 	card.ReviewRound = 3
-	card.ReviewRoot = "/repo/review  copy" + payload
+	card.ReviewRoot = "/repo/review  copy"
 	card.Headline = "Head" + payload + "line"
 	card.Summary = "Code span `code" + payload + "span` and an autolink <https://example.com/x\u202ey>."
 	card.Recommendation = "Pick [label" + payload + "](https://example.com/z)."
@@ -1389,7 +1389,7 @@ func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
 		t.Fatalf("publishing changed the daemon's card:\n%#v\n%#v", card, raw)
 	}
 	published := d.decisionCard("dec_esc")
-	if published == nil || published.Options[0].ID != "opt\u202e1" || published.ContextQA[0].ID != "qa\u202e" {
+	if published == nil || published.Options[0].ID != "opt\u202e1" || published.ContextQA[0].ID != "qa\u202e" || published.ReviewRoot != card.ReviewRoot {
 		t.Fatalf("published card changed an ID: %#v", published)
 	}
 	revision := d.decisionCards.Revision()
@@ -1401,11 +1401,10 @@ func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
 	var failures []string
 	headers := 0
 	check := func(where, text string) {
-		// The review root's own spaces survive; only the payload goes, and
-		// a "/" inside it cannot choose the name the header shows.
+		// The review root is a path: its name keeps its own spaces.
 		if strings.Contains(text, "Review check-in (round 3)") {
 			headers++
-			if !strings.Contains(text, "  review  copyCSIRED · ") {
+			if !strings.Contains(text, "  review  copy · ") {
 				failures = append(failures, fmt.Sprintf("%s: header %q does not name \"review  copy\"", where, text))
 			}
 		}
@@ -1450,5 +1449,29 @@ func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
 	}
 	if len(failures) > 0 {
 		t.Fatalf("%d leaks:\n%s", len(failures), strings.Join(failures, "\n"))
+	}
+
+	// A root's name is escaped, not stripped, so a name made of controls
+	// is still its own name and never its parent's.
+	for root, want := range map[string]string{
+		"/repo/subdir/\u202e": `  "\u202e" · `,
+		"/repo/root\x1b[31m":  `  "root\x1b[31m" · `,
+		"/repo/review  copy/": "  review  copy · ",
+	} {
+		checkin := card
+		checkin.ReviewRoot = root
+		setDecisionCardsForTest(d, []core.DecisionCard{checkin})
+		header := ""
+		for _, line := range terminal.drawCombined(d, nil) {
+			if strings.Contains(line, "Review check-in (round 3)") {
+				header = line
+			}
+		}
+		if !strings.Contains(header, want) || strings.ContainsAny(header, "\x1b\u202e") {
+			t.Errorf("root %q: header %q, want %q", root, header, want)
+		}
+		if got := d.decisionCard("dec_esc").ReviewRoot; got != root {
+			t.Errorf("published root %q, want %q", got, root)
+		}
 	}
 }
