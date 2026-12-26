@@ -1350,12 +1350,12 @@ func TestActivityMarkdownSelectionAndChainedMarker(t *testing.T) {
 // the Notifications deck and the session's own decision pane. The daemon's
 // card stays as received, option IDs included.
 func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
-	const payload = "\x1b]0;OSCTITLE\x07\x1b]8;;https://evil.example/\x1b\\\x1b[31mCSIRED\x1bP1$qmDCSDATA\x1b\\\x1b_APCDATA\x1b\\\u202e"
+	const payload = "\x1b]0;OSCTITLE/x\x07\x1b]8;;https://evil.example/\x1b\\\x1b[31mCSIRED\x1bP1$qmDCSDATA\x1b\\\x1b_APCDATA\x1b\\\u202e"
 	leaks := []string{"\x1b", "\u202e", "OSCTITLE", "evil.example", "[31m", "$qm", "DCSDATA", "APCDATA"}
 	card := decisionFixtureCard("dec_esc", "d1")
 	card.Kind = core.DecisionCardKindReviewCheckin
 	card.ReviewRound = 3
-	card.ReviewRoot = "/repo/root" + payload
+	card.ReviewRoot = "/repo/review  copy" + payload
 	card.Headline = "Head" + payload + "line"
 	card.Summary = "Code span `code" + payload + "span` and an autolink <https://example.com/x\u202ey>."
 	card.Recommendation = "Pick [label" + payload + "](https://example.com/z)."
@@ -1399,7 +1399,16 @@ func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
 	}
 
 	var failures []string
+	headers := 0
 	check := func(where, text string) {
+		// The review root's own spaces survive; only the payload goes, and
+		// a "/" inside it cannot choose the name the header shows.
+		if strings.Contains(text, "Review check-in (round 3)") {
+			headers++
+			if !strings.Contains(text, "  review  copyCSIRED · ") {
+				failures = append(failures, fmt.Sprintf("%s: header %q does not name \"review  copy\"", where, text))
+			}
+		}
 		for _, leak := range leaks {
 			if strings.Contains(text, leak) {
 				failures = append(failures, fmt.Sprintf("%s: %q holds %q", where, text, leak))
@@ -1435,6 +1444,9 @@ func TestDecisionCardDrawsWithoutTerminalControls(t *testing.T) {
 	active, _ := formChatRequests(session.ID)
 	for index, line := range newRatatuiTestTerminal(160, 120).drawCombined(inline, map[string]*chat.ActiveChat{session.ID: active}) {
 		check(fmt.Sprintf("session pane cell row %d", index), line)
+	}
+	if headers < 2 {
+		t.Fatalf("the check-in header was drawn %d times, want it in both panes", headers)
 	}
 	if len(failures) > 0 {
 		t.Fatalf("%d leaks:\n%s", len(failures), strings.Join(failures, "\n"))
