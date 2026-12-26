@@ -3022,22 +3022,17 @@ func gitFileRefusal(folder string, contents []byte) error {
 }
 
 // gitFolderRefusal is the refused read, wrapping fs.ErrPermission, among
-// those Git makes before it takes the folder at path for a repository: it
-// opens HEAD and searches objects and refs, as Git's is_git_directory does.
-// Any other failure is left to the Git command that follows. Only a regular
-// HEAD is opened, so a pipe cannot block the check.
+// those Git makes of the folder at path as a submodule's repository. Git
+// takes the folder for a repository when it can open HEAD and search
+// objects and refs, as its is_git_directory does. It then reads packed-refs,
+// config and the index, and stops when it cannot read one that exists
+// (#3062). Any other failure, and a file that does not exist, is left to the
+// Git command that follows. Only regular files are opened, so a pipe cannot
+// block the check.
 func gitFolderRefusal(path string) error {
 	// path can hold a link followed by "..", which the system resolves where
 	// the link leads, as it does for Git, so it is joined without cleaning.
-	head := gitJoin(path, "HEAD")
-	info, err := os.Stat(head)
-	if err == nil && info.Mode().IsRegular() {
-		var file *os.File
-		if file, err = os.Open(head); err == nil {
-			err = file.Close()
-		}
-	}
-	if errors.Is(err, fs.ErrPermission) {
+	if err := openRegularGitFile(gitJoin(path, "HEAD")); errors.Is(err, fs.ErrPermission) {
 		return err
 	}
 	for _, folder := range []string{"objects", "refs"} {
@@ -3047,7 +3042,26 @@ func gitFolderRefusal(path string) error {
 			return err
 		}
 	}
+	for _, file := range []string{"packed-refs", "config", "index"} {
+		if err := openRegularGitFile(gitJoin(path, file)); errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+	}
 	return nil
+}
+
+// openRegularGitFile opens and closes the file at path, without reading it,
+// when it is a regular file: the index and packed-refs can be large.
+func openRegularGitFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 // hidingWorktreeFolder names the folder of the checkout that refuses the
