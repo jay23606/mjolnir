@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -244,6 +245,29 @@ func logicalLineLines(parsed []logicalLine) []Line {
 	return lines
 }
 
+// linkDestination may encode only what a browser encodes itself in every
+// http(s) URL component, so the request does not change: controls, DEL,
+// non-ASCII, and of printable ASCII only space, '"', '<' and '>'. Whatever
+// it returns, a notice draws unchanged.
+func TestLinkDestinationEncodesOnlyWhatBrowsersEncodeAndNoticesKeep(t *testing.T) {
+	var encodedASCII strings.Builder
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !utf8.ValidRune(r) {
+			continue
+		}
+		destination := linkDestination("a" + string(r) + "b")
+		if notice := core.SanitizeTerminalLine(destination); notice != destination {
+			t.Errorf("%U: the notice shows %q for %q", r, notice, destination)
+		}
+		if ' ' <= r && r <= '~' && destination != "a"+string(r)+"b" {
+			encodedASCII.WriteRune(r)
+		}
+	}
+	if got := encodedASCII.String(); got != ` "<>` {
+		t.Errorf("printable ASCII encoded: %q", got)
+	}
+}
+
 func TestGoldenTranscriptMarkdownRender(t *testing.T) {
 	var output strings.Builder
 
@@ -303,7 +327,7 @@ func TestGoldenTranscriptMarkdownRender(t *testing.T) {
 			"[bidi](https://example.com/a&#x202e;b&#x200e;c&#x2066;d)\n\n"+
 			"[quoted](<https://example.com/a \"b\" \\<c\\>`d`>)\n\n"+
 			"[invisible](https://example.com/?q=a&#x2028;b&#xa0;c&#x200b;d&#x34f;e&#xfe0f;f)\n\n"+
-			"[kept](https://[::1]:8080/a%20b/café|x\\\\y?a=1&b=2#sec)\n\n"+
+			"[kept](https://[::1]:8080/a%20b/café|x\\\\y?a=1&b=2&q=a`b#sec)\n\n"+
 			"autolink <https://example.com/auto\u00a0b\u202ec>\n\n"+
 			"bare https://example.com/plain\u200bb\n\n"+
 			"[mail](mailto:a@example.com?subject=hi&#x20;there)\n\n"+
