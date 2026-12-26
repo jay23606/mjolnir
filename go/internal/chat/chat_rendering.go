@@ -162,9 +162,16 @@ func (w *markdownWriter) pushSpan(span Span) {
 		spans, links = &w.table.cell.spans, &w.table.cell.links
 	}
 	if w.link != nil {
-		*links = append(*links, linkSpan{span: len(*spans), url: linkDestination(*w.link)})
+		*links = append(*links, linkSpan{span: len(*spans), url: *w.link})
 	}
 	*spans = append(*spans, span)
+}
+
+// startLink makes the spans pushed until the link ends link to destination,
+// in the form linkDestination gives it once for all of them.
+func (w *markdownWriter) startLink(destination string) {
+	url := linkDestination(destination)
+	w.link = &url
 }
 
 // linkDestination is the one form of a link's destination that Open link,
@@ -243,8 +250,7 @@ func (w *markdownWriter) pushLinkified(text string, style Style) {
 	}
 	for _, part := range linkifySpans(text) {
 		if part.link {
-			url := part.text
-			w.link = &url
+			w.startLink(part.text)
 			w.pushText(part.text, style.Add(ModifierUnderlined))
 			w.link = nil
 		} else {
@@ -590,8 +596,7 @@ func markdownLines(source string, bodyStyle, accentStyle Style, width int) []log
 			case markdownTagStrikethrough:
 				push(writer.style.Add(ModifierCrossedOut))
 			case markdownTagLink:
-				url := event.text
-				writer.link = &url
+				writer.startLink(event.text)
 				push(writer.style.Foreground(ThemePalette().Text).Add(ModifierUnderlined))
 			case markdownTagTable:
 				writer.table = &tableState{alignments: event.alignments}
