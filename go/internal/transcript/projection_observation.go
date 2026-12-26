@@ -636,6 +636,19 @@ func projectObservation(current *core.MaterializedSession, index *ProjectionInde
 	return nil
 }
 
+// queueCommand puts a queued command where the worker's fold
+// (core.RelaySnapshot.applyCommandQueued) puts it: at the head of the queue
+// when it was submitted to the front, otherwise at the tail.
+func queueCommand(current []core.MaterializedQueuedPrompt, entry core.MaterializedQueuedPrompt, front bool) []core.MaterializedQueuedPrompt {
+	queue := slices.DeleteFunc(slices.Clone(current), func(queued core.MaterializedQueuedPrompt) bool {
+		return queued.CommandID == entry.CommandID
+	})
+	if front {
+		return slices.Insert(queue, 0, entry)
+	}
+	return append(queue, entry)
+}
+
 func projectCommandQueued(
 	current *core.MaterializedSession,
 	index *ProjectionIndex,
@@ -719,18 +732,14 @@ func projectCommandQueued(
 				mutation.SessionTitle = &titled
 			}
 		}
-		queue := slices.DeleteFunc(slices.Clone(current.QueuedPrompts), func(queued core.MaterializedQueuedPrompt) bool {
-			return queued.CommandID == commandID
-		})
 		accepted := event.Ordinal
-		queue = append(queue, core.MaterializedQueuedPrompt{
+		setQueue(mutation, queueCommand(current.QueuedPrompts, core.MaterializedQueuedPrompt{
 			CommandID:       commandID,
 			Kind:            core.QueuedCommandKindPrompt{},
 			Content:         queuedContentValues(content),
 			QueuedAtMs:      observation.CreatedAtMs,
 			AcceptedOrdinal: &accepted,
-		})
-		setQueue(mutation, queue)
+		}, observation.InsertAtFront))
 		// The person sent this message now, not when its turn starts.
 		queuedItem := core.TranscriptItem{StableID: "user:" + commandID, Body: core.TranscriptBodyUser{Content: content}}
 		if queuedItem.HasUserText() {
@@ -743,18 +752,14 @@ func projectCommandQueued(
 		if err != nil {
 			return err
 		}
-		queue := slices.DeleteFunc(slices.Clone(current.QueuedPrompts), func(queued core.MaterializedQueuedPrompt) bool {
-			return queued.CommandID == commandID
-		})
 		accepted := event.Ordinal
-		queue = append(queue, core.MaterializedQueuedPrompt{
+		setQueue(mutation, queueCommand(current.QueuedPrompts, core.MaterializedQueuedPrompt{
 			CommandID:       commandID,
 			Kind:            kind.Materialized(),
 			Content:         queuedContentValues(content),
 			QueuedAtMs:      observation.CreatedAtMs,
 			AcceptedOrdinal: &accepted,
-		})
-		setQueue(mutation, queue)
+		}, observation.InsertAtFront))
 		return nil
 	}
 	switch command := observation.Command.(type) {

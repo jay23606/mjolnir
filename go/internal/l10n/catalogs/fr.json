@@ -5118,6 +5118,7 @@
     "credits available": "crédits disponibles",
     "current profile": "profil actuel",
     "current target": "cible actuelle",
+    "d removes · Tab moves": "d retirer · Tab changer de champ",
     "d: dismiss failure": "d: fermer l’échec",
     "daemon acceptance was not confirmed; check session status before retrying": "l'acceptation par le démon n'a pas été confirmée ; vérifiez l'état de la session avant de réessayer",
     "daemon container %s disappeared before launch": "le conteneur du démon %s a disparu avant le lancement",
