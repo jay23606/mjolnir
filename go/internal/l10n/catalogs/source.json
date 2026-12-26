@@ -2602,7 +2602,7 @@
     "%s %s": {
       "in": [
         "internal/controller/controller_lifecycle.go",
-        "internal/controller/controller_move_session_finish.go",
+        "internal/controller/controller_move_session.go",
         "internal/controller/controller_recovery_scan.go",
         "internal/controller/controller_resume_session.go",
         "internal/core/subagent.go",
@@ -18730,7 +18730,8 @@
     },
     "Tab moves": {
       "in": [
-        "internal/chat/components_dialog.go"
+        "internal/chat/components_dialog.go",
+        "internal/tui/dialogs_container.go"
       ]
     },
     "Tab to Ask or Steer · Alt+1-9 choose": {
@@ -20695,6 +20696,7 @@
     },
     "This target cannot attach directories. The session starts without these: %s": {
       "in": [
+        "internal/tui/dialogs_container.go",
         "internal/tui/wizards_dashboard_new_session.go"
       ]
     },
@@ -23716,6 +23718,11 @@
     "current target": {
       "in": [
         "internal/tui/dialogs_render.go"
+      ]
+    },
+    "d removes · Tab moves": {
+      "in": [
+        "internal/tui/dialogs_container.go"
       ]
     },
     "d: dismiss failure": {
