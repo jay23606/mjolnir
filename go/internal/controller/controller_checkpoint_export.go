@@ -302,11 +302,7 @@ func ExportCheckpointPatch(record *core.SessionRecord, executor core.CommandExec
 		return CheckpointPatch{}, err
 	}
 	defer scratch.discard()
-	patch, err := patchFromScratch(&scratch, executor)
-	if err != nil {
-		return CheckpointPatch{}, exportFailed(err)
-	}
-	return patch, nil
+	return patchFromScratch(&scratch, executor)
 }
 
 // The launch bases a scratch checkout offers, best first: the one the session
@@ -328,13 +324,13 @@ func patchFromScratch(scratch *ScratchCheckout, executor core.CommandExecutor) (
 	for base := range baseCandidates(scratch) {
 		available, err := checkpoint.ManagedBaseIsAvailable(&git, scratch.TopLevel, base)
 		if err != nil {
-			return CheckpointPatch{}, err
+			return CheckpointPatch{}, exportFailed(err)
 		}
 		if available {
 			candidate := base
 			patch, exportErr := checkpoint.SessionDiffPatchBytes(&git, scratch.TopLevel, &candidate, nil)
 			if exportErr != nil {
-				return CheckpointPatch{}, errors.New(exportErr.Error())
+				return CheckpointPatch{}, sessionExportFailure(exportErr)
 			}
 			return CheckpointPatch{Bytes: patch, Notice: nil}, nil
 		}
@@ -345,11 +341,11 @@ func patchFromScratch(scratch *ScratchCheckout, executor core.CommandExecutor) (
 	}
 	head, err := checkpoint.HeadCommit(&git, scratch.TopLevel)
 	if err != nil {
-		return CheckpointPatch{}, err
+		return CheckpointPatch{}, exportFailed(err)
 	}
 	patch, exportErr := checkpoint.SessionDiffPatchBytes(&git, scratch.TopLevel, &head, nil)
 	if exportErr != nil {
-		return CheckpointPatch{}, errors.New(exportErr.Error())
+		return CheckpointPatch{}, sessionExportFailure(exportErr)
 	}
 	reason := "this checkpoint records no launch base"
 	if unavailable != nil {

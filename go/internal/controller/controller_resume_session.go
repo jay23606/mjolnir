@@ -601,7 +601,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 			}
 			var conversionSource *core.NetworkGitSource
 			if historyConversion != nil {
-				conversionSource = &historyConversion.source
+				conversionSource = &historyConversion.source.Network
 			}
 			// A full mirror of a managed checkout keeps its repository IDs.
 			_, attached := checkout.Effective().(core.CheckoutAttached)
@@ -1372,7 +1372,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 				captured, err := captureLegacyRawCheckoutSnapshot(
 					rawToWorkspace.checkout,
 					rawToWorkspace.repositoryID,
-					&rawToWorkspace.source,
+					&rawToWorkspace.source.Network,
 					rawToWorkspace.destination,
 					checkpoint.SystemGit{},
 				)
