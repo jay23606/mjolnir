@@ -3033,9 +3033,8 @@ func gitFileRefusal(folder string, contents []byte) (bool, error) {
 // stopsScans is whether the refusal also stops Git's scans of the checkout
 // that holds the submodule, even those told to ignore submodules: to compare
 // the gitlink, Git resolves the submodule's HEAD, and stops when that reads
-// packed-refs and cannot. Git reads packed-refs for the branch HEAD names
-// when the branch has no file of its own, or a folder in its place. A HEAD
-// Git cannot open makes the folder no repository, which the scans pass.
+// packed-refs and cannot (headBranchIsPacked). A HEAD Git cannot open
+// makes the folder no repository, which the scans pass.
 func gitFolderRefusal(path string) (stopsScans bool, err error) {
 	// path can hold a link followed by "..", which the system resolves where
 	// the link leads, as it does for Git, so it is joined without cleaning.
@@ -3071,29 +3070,38 @@ func openRegularGitFile(path string) error {
 	return file.Close()
 }
 
-// headBranchIsPacked is whether Git reads the branch that HEAD in the Git
-// directory gitDir names from packed-refs: the branch has no file of its
-// own there, or a folder stands in its place.
+// headBranchIsPacked is whether Git, resolving HEAD in the Git directory
+// gitDir, reads a ref from packed-refs: one that HEAD, or a loose symbolic
+// ref it leads through, names has no file of its own, or a folder stands in
+// its place. Git reads at most five refs to resolve one (SYMREF_MAXDEPTH in
+// Git's refs.h; on Git 2.43, HEAD through three loose symbolic refs to a
+// branch resolves and through four does not), so a longer chain or a cycle
+// ends without a read of packed-refs. Only regular files are read.
 func headBranchIsPacked(gitDir string) bool {
-	headPath := gitJoin(gitDir, "HEAD")
-	info, err := os.Stat(headPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
+	name := "HEAD"
+	for range 5 {
+		path := gitJoin(gitDir, name)
+		info, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
+			// Git never looks for HEAD in packed-refs.
+			return name != "HEAD"
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		target, ok := bytes.CutPrefix(contents, []byte("ref:"))
+		if !ok {
+			return false
+		}
+		if name, err = core.FromGitBytes(bytes.TrimSpace(target)); err != nil || name == "" {
+			return false
+		}
 	}
-	head, err := os.ReadFile(headPath)
-	if err != nil {
-		return false
-	}
-	branch, ok := bytes.CutPrefix(head, []byte("ref:"))
-	if !ok {
-		return false
-	}
-	name, err := core.FromGitBytes(bytes.TrimSpace(branch))
-	if err != nil || name == "" {
-		return false
-	}
-	info, err = os.Stat(gitJoin(gitDir, name))
-	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
+	return false
 }
 
 // hidingWorktreeFolder names the folder of the checkout that refuses the
