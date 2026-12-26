@@ -415,11 +415,11 @@ func TestLostRawLegacyArchiveRestoresHistoryOnFreshOrigin(t *testing.T) {
 		withoutBundle.Bundles = map[string]core.ProjectBundle{}
 		fallback, err := planRawToWorkspaceFromOriginDelta(current, &verified.Manifest, &withoutBundle, executor)
 		requireNoError(t, err)
-		if fallback.source.FetchURL != FixtureFetchURL {
-			t.Fatalf("fetch url = %q", fallback.source.FetchURL)
+		if fallback.source.Network.FetchURL != FixtureFetchURL {
+			t.Fatalf("fetch url = %q", fallback.source.Network.FetchURL)
 		}
 		githubConversion := conversion
-		githubConversion.source.FetchURL = "https://github.com/archived/project.git"
+		githubConversion.source.Network.FetchURL = "https://github.com/archived/project.git"
 		githubProject := githubConversion.project
 		githubProject.Bundle.Repositories = slices.Clone(githubProject.Bundle.Repositories)
 		other := "other/project"
