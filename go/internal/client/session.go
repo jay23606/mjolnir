@@ -580,6 +580,12 @@ func (h SessionHandle) ApplyPlanControl(ctx context.Context, commandID string, c
 					return nil
 				}
 			}
+			// A rejected or removed mode change never arrives.
+			if rejection, done, err := h.backend.ConfigResult(wait, commandID); err != nil {
+				return timedOut(err)
+			} else if done && rejection != nil {
+				return errors.New(*rejection)
+			}
 			if h.IsStopped() {
 				return errors.New("session stopped while changing mode")
 			}
