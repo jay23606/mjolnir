@@ -245,9 +245,12 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 	if !transferringWorkspace &&
 		(previous.State == core.SessionStateError || previous.State == core.SessionStateRunning) &&
 		previous.Target != nil {
-		if loss != nil {
+		switch {
+		case loss != nil:
 			condition = resumeEnvironmentAbsent{}
-		} else {
+		case c.resumeLeavesHostToDaemon(&previous, targetID):
+			// Refused below in the daemon's words unless it confirmed a loss.
+		default:
 			condition = classifyResumeEnvironment(ctx, c, sessionID, executor)
 		}
 	}
@@ -319,12 +322,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 			return none, errors.New("the session's checkpoint changed; run Resume again")
 		}
 	}
-	if !transferringWorkspace &&
-		(previous.State == core.SessionStateError || previous.State == core.SessionStateRunning) &&
-		previous.Target != nil {
-		if condition == nil {
-			return none, errors.New("environment was classified")
-		}
+	if condition != nil {
 		_, retainedContainerMissing := condition.(resumeEnvironmentRetainedContainerMissing)
 		if previous.State == core.SessionStateRunning && !retainedContainerMissing {
 			return none, fmt.Errorf("session %s is not stopped, lost, or retryable", sessionID)
