@@ -363,13 +363,20 @@ func controlSocketDir() (string, bool) {
 			instance = &value
 		}
 		identity := controlDirIdentity(instance, dataDirOverride)
-		var runtimeDir *string
-		if value, ok := os.LookupEnv("XDG_RUNTIME_DIR"); ok {
-			runtimeDir = &value
-		}
-		controlSocketDirValue, controlSocketDirOK = prepareControlDir(defaultControlDir(runtimeDir, identity))
+		controlSocketDirValue, controlSocketDirOK = prepareControlDir(defaultControlDir(controlRuntimeDirFromEnvironment(), identity))
 	})
 	return controlSocketDirValue, controlSocketDirOK
+}
+
+// controlRuntimeDirFromEnvironment is `$XDG_RUNTIME_DIR` when it names an
+// absolute path, with a `..` after a link resolved as the system resolves it.
+// XDG requires a relative value to be ignored, so it is nil otherwise.
+func controlRuntimeDirFromEnvironment() *string {
+	value, ok := AbsoluteEnvironmentPath("XDG_RUNTIME_DIR")
+	if !ok {
+		return nil
+	}
+	return &value
 }
 
 // defaultControlDir is where an instance keeps its sockets when no test pins

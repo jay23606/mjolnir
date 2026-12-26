@@ -385,6 +385,34 @@ func TestControlSocketsLiveInADirectoryPerInstance(t *testing.T) {
 	}
 }
 
+// XDG_RUNTIME_DIR is read like the other XDG variables: a `..` after a link is
+// resolved as the system resolves it (A/link/.. with A/link -> B/sub is B),
+// and a relative value is ignored.
+func TestControlSocketDirUsesAbsoluteRuntimeDirOnly(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "B", "sub")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := filepath.Join(root, "A")
+	if err := os.MkdirAll(a, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(a, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(a, "link", ".."))
+	got := defaultControlDir(controlRuntimeDirFromEnvironment(), controlDirIdentity(stringPointer("hel2"), nil))
+	if want := filepath.Join(root, "B", "mjolnir", "hel2"); got != want {
+		t.Fatalf("%q != %q", got, want)
+	}
+
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join("relative", "run"))
+	if got := controlRuntimeDirFromEnvironment(); got != nil {
+		t.Fatalf("relative XDG_RUNTIME_DIR used: %q", *got)
+	}
+}
+
 // A daemon isolated only by `MJ_DATA_DIR` (every luna lab) is another
 // instance, so it must not share the default instance's masters or sweep its
 // lock files (launch finding R5-1). Its directory is named by the same
