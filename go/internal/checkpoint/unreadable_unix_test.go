@@ -2346,14 +2346,14 @@ func TestTheRetainedPreviewListsRepositoriesInPlaceOfFilesGitCannotCompare(t *te
 // the checkout without a warning, yet a repository can stand in place of any
 // of them. The retained-files preview and the inventory name each such
 // folder, as Git names a folder it cannot search, together with the folders
-// and submodules Git itself could not read. A hidden entry that is gone, or
-// that lies behind a file or a symbolic link, names nothing.
+// and submodules Git or the submodule checks could not read. A hidden entry
+// that is gone, or that lies behind a file or a symbolic link, names nothing.
 func TestAFolderOfHiddenIndexEntriesThatCannotBeSearchedIsUnreadable(t *testing.T) {
 	if rerunUnprivileged(t) {
 		return
 	}
 	for _, mode := range []os.FileMode{0o600, 0} {
-		for _, other := range []string{"alone", "with folder", "with git file"} {
+		for _, other := range []string{"alone", "with folder", "with git file", "with git folder"} {
 			t.Run(fmt.Sprintf("%04o %s", mode, other), func(t *testing.T) {
 				r := newSnapRepo(t)
 				hidden := map[string]string{
@@ -2380,6 +2380,11 @@ func TestAFolderOfHiddenIndexEntriesThatCannotBeSearchedIsUnreadable(t *testing.
 					locks["plain"] = mode
 				case "with git file":
 					snapGit(r.checkout, "submodule", "add", newSnapRepo(t).origin, "sub")
+					locks["sub/.git"] = 0
+				case "with git folder":
+					origin := newSnapRepo(t).origin
+					snapGit(r.checkout, "clone", "-q", origin, "sub")
+					snapGit(r.checkout, "submodule", "add", origin, "sub")
 					locks["sub/.git"] = 0
 				}
 				snapGit(r.checkout, "commit", "-m", "hidden entries")
@@ -2412,6 +2417,10 @@ func TestAFolderOfHiddenIndexEntriesThatCannotBeSearchedIsUnreadable(t *testing.
 				for _, blocker := range inventory.Blockers {
 					if problem, ok := blocker.Kind.(SnapshotRefusedUnreadableCheckout); ok {
 						refused = append(refused, problem.Folders...)
+						lines := strings.Split(problem.Problems, "\n")
+						if len(slices.Compact(slices.Sorted(slices.Values(lines)))) != len(lines) {
+							t.Errorf("inventory problems %q repeat a line", problem.Problems)
+						}
 					}
 				}
 				if !slices.Equal(refused, want) {

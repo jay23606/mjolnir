@@ -1022,7 +1022,7 @@ func (s *structuralInspection) admin(path string, root bool) error {
 		if !inside {
 			return err
 		}
-		s.unreadable = withHiddenWorktrees(s.unreadable, problem)
+		s.unreadable = withUnreadableBelow(s.unreadable, problem)
 	}
 	for _, registration := range registrations {
 		// A registration that is a link is reported where it is, and read
