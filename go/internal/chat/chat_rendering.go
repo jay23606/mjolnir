@@ -162,9 +162,49 @@ func (w *markdownWriter) pushSpan(span Span) {
 		spans, links = &w.table.cell.spans, &w.table.cell.links
 	}
 	if w.link != nil {
-		*links = append(*links, linkSpan{span: len(*spans), url: *w.link})
+		*links = append(*links, linkSpan{span: len(*spans), url: linkDestination(*w.link)})
 	}
 	*spans = append(*spans, span)
+}
+
+// linkDestination is the one form of a link's destination that Open link,
+// Copy link and their notices use. It percent-encodes the UTF-8 bytes of
+// each rune a reader cannot see or a URL cannot hold as written: an invalid
+// byte, every rune strconv.IsPrint rejects (C0 and C1 controls, DEL,
+// bidirectional controls, zero-width characters, spaces other than U+0020,
+// line and paragraph separators), and the space, '"', '<', '>' and '`' of
+// the WHATWG fragment percent-encode set. The rest stays as written: '%' (so
+// "%20" is not encoded twice), the brackets of an IPv6 literal, '\', '|', and
+// the printable non-ASCII text of an IRI or a file name. A browser encodes
+// those runes the same way when it parses the URL, so the link still names
+// the same page, and core.SanitizeTerminalLine leaves the result unchanged,
+// so a notice shows exactly what opens or is copied.
+func linkDestination(destination string) string {
+	const hex = "0123456789ABCDEF"
+	var encoded strings.Builder
+	written := 0
+	for i := 0; i < len(destination); {
+		r, size := utf8.DecodeRuneInString(destination[i:])
+		next := i + size
+		valid := r != utf8.RuneError || size > 1
+		if valid && strconv.IsPrint(r) && !strings.ContainsRune(" \"<>`", r) {
+			i = next
+			continue
+		}
+		encoded.WriteString(destination[written:i])
+		for j := i; j < next; j++ {
+			b := destination[j]
+			encoded.WriteByte('%')
+			encoded.WriteByte(hex[b>>4])
+			encoded.WriteByte(hex[b&0xF])
+		}
+		i, written = next, next
+	}
+	if written == 0 {
+		return destination
+	}
+	encoded.WriteString(destination[written:])
+	return encoded.String()
 }
 
 func (w *markdownWriter) pushText(text string, style Style) {

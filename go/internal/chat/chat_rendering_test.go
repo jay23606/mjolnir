@@ -272,7 +272,8 @@ func TestGoldenTranscriptMarkdownRender(t *testing.T) {
 
 	// A character reference resolves after the source was sanitized, so the
 	// drawn text must not get back a control the sanitizer would have
-	// removed. A link destination is not drawn and keeps what it names.
+	// removed. A link destination is not drawn; linkDestination encodes what
+	// a reader could not see in it.
 	parsed = markdownLines(
 		"rlo abc&#x202e;txt &#8238;&rlm;&lrm;&#x61c;&#x2066; esc &#x1b;[31mred&#x1b;[0m c1 &#x9b; del &#127; nul &#0;\n"+
 			"cr a&#13;b crlf c&#13;&#10;d tab[&#9;] zwj &#x1F468;&zwj;&#x1F469; [link](https://example.com/&#x202e;gpj.exe)\n"+
@@ -288,6 +289,41 @@ func TestGoldenTranscriptMarkdownRender(t *testing.T) {
 	}
 	appendRenderedMarkdown(&output, "character references never draw a control",
 		drawMarkdownLines(logicalLineLines(parsed), 60), referenceDetails)
+
+	// Open link, Copy link and their notices all use the recorded
+	// destination: what a reader cannot see, or a URL cannot hold as written,
+	// is percent-encoded, and the rest stays as written. A notice sanitizes
+	// its line, so a destination it would change is named.
+	parsed = markdownLines(
+		"[esc](https://example.com/&#x1b;[31m)\n\n"+
+			"[after escape](https://example.com/%A&#x1b;)\n\n"+
+			"[breaks](https://exa&#10;mple.com/a&#13;b&#9;c)\n\n"+
+			"[controls](https://example.com/a&#x7f;b&#x85;c&#0;d)\n\n"+
+			"[bidi](https://example.com/a&#x202e;b&#x200e;c&#x2066;d)\n\n"+
+			"[quoted](<https://example.com/a \"b\" \\<c\\>`d`>)\n\n"+
+			"[invisible](https://example.com/?q=a&#x2028;b&#xa0;c&#x200b;d)\n\n"+
+			"[kept](https://[::1]:8080/a%20b/café|x\\\\y?a=1&b=2#sec)\n\n"+
+			"autolink <https://example.com/auto\u00a0b\u202ec>\n\n"+
+			"bare https://example.com/plain\u200bb\n\n"+
+			"[mail](mailto:a@example.com?subject=hi&#x20;there)\n\n"+
+			"[notes](<my notes.md>)",
+		Style{}, Style{}, 60,
+	)
+	var destinationDetails []string
+	for row, logical := range parsed {
+		for i, link := range logical.links {
+			if i > 0 && logical.links[i-1].url == link.url {
+				continue
+			}
+			detail := fmt.Sprintf("row %d link destination: %s", row, core.RustDebugString(link.url))
+			if notice := core.SanitizeTerminalLine(link.url); notice != link.url {
+				detail += " · notice shows " + core.RustDebugString(notice)
+			}
+			destinationDetails = append(destinationDetails, detail)
+		}
+	}
+	appendRenderedMarkdown(&output, "link destinations open and copy as their notices show them",
+		drawMarkdownLines(logicalLineLines(parsed), 60), destinationDetails)
 
 	prefix := "bifrost2 · 2 repositories "
 	path := "/workspace/project/run-1000/session-9275cf63/scratchpad/replay-with-a-long-stable-name"
