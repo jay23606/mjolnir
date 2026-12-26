@@ -86,7 +86,7 @@ func TestLaunchFollowsTheRecordedPlainFolderClassification(t *testing.T) {
 			betweenRegistrationAndLaunch: firstCommit,
 			recordedCreate:               &yes,
 			plain:                        true,
-			failure:                      "Start a new session in the folder",
+			failure:                      "When this session was registered, Mjolnir found no checked-out Git commit",
 			final:                        true,
 		},
 		{
@@ -95,7 +95,7 @@ func TestLaunchFollowsTheRecordedPlainFolderClassification(t *testing.T) {
 			betweenRegistrationAndLaunch: firstCommit,
 			recordedBase:                 ctlStr("HEAD"),
 			plain:                        true,
-			failure:                      "Start a new session in the folder",
+			failure:                      "When this session was registered, Mjolnir found no checked-out Git commit",
 			final:                        true,
 		},
 		{

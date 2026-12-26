@@ -50,8 +50,8 @@ func QueuedCommandContent(commandID string, command core.RelayCommand) ([]json.R
 	if core.CarriesMailboxWake(commandID) {
 		return []json.RawMessage{}, nil
 	}
-	if config, ok := command.(core.RelayCommandSetConfig); ok {
-		block, err := projectionJSON(textBlock(core.ConfigCommandText(config.Key, config.Value)))
+	if config := core.QueueKind(command); !config.IsPrompt() {
+		block, err := projectionJSON(textBlock(config.ConfigText()))
 		if err != nil {
 			return nil, err
 		}
@@ -636,6 +636,19 @@ func projectObservation(current *core.MaterializedSession, index *ProjectionInde
 	return nil
 }
 
+// queueCommand puts a queued command where the worker's fold
+// (core.RelaySnapshot.applyCommandQueued) puts it: at the head of the queue
+// when it was submitted to the front, otherwise at the tail.
+func queueCommand(current []core.MaterializedQueuedPrompt, entry core.MaterializedQueuedPrompt, front bool) []core.MaterializedQueuedPrompt {
+	queue := slices.DeleteFunc(slices.Clone(current), func(queued core.MaterializedQueuedPrompt) bool {
+		return queued.CommandID == entry.CommandID
+	})
+	if front {
+		return slices.Insert(queue, 0, entry)
+	}
+	return append(queue, entry)
+}
+
 func projectCommandQueued(
 	current *core.MaterializedSession,
 	index *ProjectionIndex,
@@ -719,18 +732,14 @@ func projectCommandQueued(
 				mutation.SessionTitle = &titled
 			}
 		}
-		queue := slices.DeleteFunc(slices.Clone(current.QueuedPrompts), func(queued core.MaterializedQueuedPrompt) bool {
-			return queued.CommandID == commandID
-		})
 		accepted := event.Ordinal
-		queue = append(queue, core.MaterializedQueuedPrompt{
+		setQueue(mutation, queueCommand(current.QueuedPrompts, core.MaterializedQueuedPrompt{
 			CommandID:       commandID,
 			Kind:            core.QueuedCommandKindPrompt{},
 			Content:         queuedContentValues(content),
 			QueuedAtMs:      observation.CreatedAtMs,
 			AcceptedOrdinal: &accepted,
-		})
-		setQueue(mutation, queue)
+		}, observation.InsertAtFront))
 		// The person sent this message now, not when its turn starts.
 		queuedItem := core.TranscriptItem{StableID: "user:" + commandID, Body: core.TranscriptBodyUser{Content: content}}
 		if queuedItem.HasUserText() {
@@ -738,26 +747,22 @@ func projectCommandQueued(
 		}
 		return nil
 	}
-	switch command := observation.Command.(type) {
-	// A configuration change waits in the same queue as prompts and is
-	// displayed as the composer text that produced it.
-	case core.RelayCommandSetConfig:
-		content, err := QueuedCommandContent(commandID, command)
+	if kind := core.QueueKind(observation.Command); !kind.IsPrompt() {
+		content, err := QueuedCommandContent(commandID, observation.Command)
 		if err != nil {
 			return err
 		}
-		queue := slices.DeleteFunc(slices.Clone(current.QueuedPrompts), func(queued core.MaterializedQueuedPrompt) bool {
-			return queued.CommandID == commandID
-		})
 		accepted := event.Ordinal
-		queue = append(queue, core.MaterializedQueuedPrompt{
+		setQueue(mutation, queueCommand(current.QueuedPrompts, core.MaterializedQueuedPrompt{
 			CommandID:       commandID,
-			Kind:            core.QueuedCommandKindSetConfig{Key: command.Key, Value: command.Value},
+			Kind:            kind.Materialized(),
 			Content:         queuedContentValues(content),
 			QueuedAtMs:      observation.CreatedAtMs,
 			AcceptedOrdinal: &accepted,
-		})
-		setQueue(mutation, queue)
+		}, observation.InsertAtFront))
+		return nil
+	}
+	switch command := observation.Command.(type) {
 	case core.RelayCommandRunUserShell:
 		upsert(mutation, core.TranscriptItem{
 			StableID:        userShellItemID(commandID),

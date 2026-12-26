@@ -207,8 +207,15 @@ func (w *markdownWriter) flushText() {
 	if w.pendingText == "" {
 		return
 	}
-	text := w.pendingText
+	// Character references resolve after the caller sanitized the source,
+	// so the run is sanitized again as a whole: "&#x202e;" must not reorder
+	// the line, "&#x1b;[31m" is one escape sequence even where the parser
+	// split it at the bracket, and "&#13;&#10;" is one line break.
+	text := sanitizeTerminalText(w.pendingText)
 	w.pendingText = ""
+	if text == "" {
+		return
+	}
 	w.pushLinkified(text, w.style)
 }
 
@@ -505,8 +512,10 @@ func markdownLines(source string, bodyStyle, accentStyle Style, width int) []log
 			case markdownTagCodeBlock:
 				writer.finishBlock()
 				language := l10n.T("code")
-				if event.fenced && event.text != "" {
-					language = l10n.F("code · %s", event.text)
+				// The info string resolves references too, and the header
+				// is one line.
+				if info := core.SanitizeTerminalLine(event.text); event.fenced && info != "" {
+					language = l10n.F("code · %s", info)
 				}
 				writer.lines = append(writer.lines, logicalLine{
 					line: LineFrom(StyledSpan(language, Style{}.Foreground(ThemePalette().Muted).Add(ModifierBold))),

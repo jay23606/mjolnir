@@ -486,12 +486,29 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 	}
 	// Decide the representation before the record changes, so an
 	// incompatible target fails here instead of during provisioning.
-	if err := c.validateMuseResumeDestination(&previous, profile.Kind, targetID); err != nil {
-		return none, err
-	}
 	checkout, err := c.State.Checkout(sessionID)
 	if err != nil {
 		return none, err
+	}
+	// A session with no size of its own, such as an imported one, takes the
+	// size a Move would give it; a container target refuses a launch without
+	// one. The daemon resume path passes the allocation it already reserved
+	// capacity for (SizelessDefault), so this never re-resolves against a
+	// fresher capacity reading than the lease holds. Callers that made no
+	// admission decision pass nil and resolve here, unclamped.
+	inheritedSize := previous.ResourceAllocation
+	if inheritedSize == nil {
+		inheritedSize = sizelessDefault
+	}
+	if inheritedSize == nil {
+		inheritedSize = DefaultContainerAllocation(&c.State, targetTemplate, c.Config.BundleContainerSize(previous.BundleID), nil)
+	}
+	destinationResourceAllocation, destinationMounts, dropped := destinationSettings(
+		targetTemplate, inheritedSize, previous.AdditionalMounts, resourceAllocation, additionalMounts,
+	)
+	bundle, _ := previous.WorkspaceRoots(checkout, &c.Config)
+	if words, refused := core.WorkspaceLaunchRefusal(profile.Kind, bundle, len(destinationMounts) != 0); refused {
+		return none, core.RefusalUnusableMsg(words)
 	}
 	// The plan also decides whether a history-only recovery copy is
 	// rebuilt below for a raw checkout that converts.
@@ -584,7 +601,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 			}
 			var conversionSource *core.NetworkGitSource
 			if historyConversion != nil {
-				conversionSource = &historyConversion.source
+				conversionSource = &historyConversion.source.Network
 			}
 			// A full mirror of a managed checkout keeps its repository IDs.
 			_, attached := checkout.Effective().(core.CheckoutAttached)
@@ -789,25 +806,6 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 			RebindWorkspaceID:  options.RebindWorkspaceID,
 		}
 	}
-	// A session with no size of its own, such as an imported one, takes the
-	// size a Move would give it; a container target refuses a launch without
-	// one. The daemon resume path passes the allocation it already reserved
-	// capacity for (SizelessDefault), so this never re-resolves against a
-	// fresher capacity reading than the lease holds. Callers that made no
-	// admission decision pass nil and resolve here, unclamped.
-	inheritedSize := previous.ResourceAllocation
-	if inheritedSize == nil {
-		inheritedSize = sizelessDefault
-	}
-	if inheritedSize == nil {
-		inheritedSize = DefaultContainerAllocation(&c.State, targetTemplate, c.Config.BundleContainerSize(previous.BundleID), nil)
-	}
-	destinationResourceAllocation, destinationMounts, dropped := destinationSettings(
-		targetTemplate, inheritedSize, previous.AdditionalMounts, resourceAllocation, additionalMounts,
-	)
-	if profile.Kind == core.HarnessKindMuse && len(destinationMounts) != 0 {
-		return none, fmt.Errorf("%s ACP supports one workspace root; attached directories are unsupported", profile.Kind.DisplayName())
-	}
 	if err := targets.ValidateResourceAllocation(core.ResourceAllocationKindFrom(targetTemplate), destinationResourceAllocation); err != nil {
 		return none, err
 	}
@@ -815,7 +813,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 	if len(destinationMounts) != 0 && !historyHostFound {
 		return none, errors.New("attached resources are unsupported for this target")
 	}
-	if err := core.ValidateAdditionalMounts(destinationMounts); err != nil {
+	if err := core.ValidateRequestedAdditionalMounts(targetTemplate, previous.AdditionalMounts, destinationMounts); err != nil {
 		return none, err
 	}
 	historyMounts := slices.Clone(destinationMounts)
@@ -1374,7 +1372,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 				captured, err := captureLegacyRawCheckoutSnapshot(
 					rawToWorkspace.checkout,
 					rawToWorkspace.repositoryID,
-					&rawToWorkspace.source,
+					&rawToWorkspace.source.Network,
 					rawToWorkspace.destination,
 					checkpoint.SystemGit{},
 				)
