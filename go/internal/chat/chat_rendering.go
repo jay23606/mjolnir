@@ -1081,9 +1081,10 @@ func markdownLinesText(node ast.Node, source []byte) string {
 // character references of Markdown text, as goldmark's HTML writer does
 // while rendering, without HTML-escaping the result.
 //
-// The source was sanitized, but a reference can name any character, so what
-// it resolves to goes through the same rule: "&#x202e;" must not reorder the
-// line when a raw U+202E could not, and "&#x1b;" must not write an ESC.
+// The source was sanitized, but a reference can name any character, so the
+// result goes through the same rule again: "&#x202e;" must not reorder the
+// line when a raw U+202E could not, "&#x1b;[31m" must not start an escape
+// sequence, and "&#13;&#10;" is one line break, as a raw CRLF is.
 func markdownUnescape(source []byte) string {
 	var out strings.Builder
 	escaped := false
@@ -1106,7 +1107,7 @@ func markdownUnescape(source []byte) string {
 		if c == '&' {
 			if value, end, ok := markdownCharacterReference(source, i); ok {
 				out.Write(source[n:i])
-				out.WriteString(sanitizeTerminalText(value))
+				out.WriteString(value)
 				n = end
 				i = end - 1
 				escaped = false
@@ -1116,7 +1117,7 @@ func markdownUnescape(source []byte) string {
 		escaped = c == '\\' && !escaped
 	}
 	out.Write(source[n:])
-	return out.String()
+	return sanitizeTerminalText(out.String())
 }
 
 // markdownCharacterReference reads the entity or numeric character
