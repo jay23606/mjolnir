@@ -270,6 +270,25 @@ func TestGoldenTranscriptMarkdownRender(t *testing.T) {
 	appendRenderedMarkdown(&output, "aligned Markdown table and header rule",
 		drawMarkdownLines(logicalLineLines(parsed), 40), markdownStyleDetails(parsed))
 
+	// A character reference resolves after the source was sanitized, so the
+	// drawn text must not get back a control the sanitizer would have
+	// removed. A link destination is not drawn and keeps what it names.
+	parsed = markdownLines(
+		"rlo abc&#x202e;txt &#8238;&rlm;&lrm;&#x61c;&#x2066; esc &#x1b;[31mred&#x1b;[0m c1 &#x9b; del &#127; nul &#0;\n"+
+			"cr a&#13;b crlf c&#13;&#10;d tab[&#9;] zwj &#x1F468;&zwj;&#x1F469; [link](https://example.com/&#x202e;gpj.exe)\n"+
+			"[ref link][ref]\n\n[ref]: https://example.com/&#x202e;fdp.exe\n\n"+
+			"```go&#x202e;&#10;x\nfn()\n```",
+		Style{}, Style{}, 60,
+	)
+	referenceDetails := markdownStyleDetails(parsed)
+	for row, logical := range parsed {
+		for _, link := range logical.links {
+			referenceDetails = append(referenceDetails, fmt.Sprintf("row %d link destination: %s", row, core.RustDebugString(link.url)))
+		}
+	}
+	appendRenderedMarkdown(&output, "character references never draw a control",
+		drawMarkdownLines(logicalLineLines(parsed), 60), referenceDetails)
+
 	prefix := "bifrost2 · 2 repositories "
 	path := "/workspace/project/run-1000/session-9275cf63/scratchpad/replay-with-a-long-stable-name"
 	plain := RawLine(prefix + path)
