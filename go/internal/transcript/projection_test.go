@@ -3252,18 +3252,22 @@ func TestAQueueChangeNamingAnAppliedConfigurationChangeKeepsItsResult(t *testing
 	}
 }
 
-func TestARejectedOrInterruptedSessionModeChangeIsReportedToItsWaiter(t *testing.T) {
+func TestASessionModeChangeResultIsReportedToItsWaiter(t *testing.T) {
 	kind := core.RelayCommandKindSetSessionMode
-	for name, observation := range map[string]core.RelayObservation{
-		"rejected":    core.RelayObservationCommandRejected{CommandID: "set-mode", Command: kind, Message: "mode refused"},
-		"interrupted": core.RelayObservationCommandInterrupted{CommandID: "set-mode", Command: kind, Message: "mode refused"},
+	refused := "mode refused"
+	for name, test := range map[string]struct {
+		observation core.RelayObservation
+		result      *string
+	}{
+		"set":         {core.RelayObservationCommandCompleted{Command: &kind, CommandID: "set-mode", Outcome: core.RelayCommandOutcomeSessionModeSet{}}, nil},
+		"rejected":    {core.RelayObservationCommandRejected{CommandID: "set-mode", Command: kind, Message: refused}, &refused},
+		"interrupted": {core.RelayObservationCommandInterrupted{CommandID: "set-mode", Command: kind, Message: refused}, &refused},
 	} {
 		t.Run(name, func(t *testing.T) {
-			session := core.MaterializedSessionEmpty("failed-mode")
+			session := core.MaterializedSessionEmpty("mode-result")
 			projectionApplyObservation(t, &session, projectionQueued("set-mode", core.RelayCommandSetSessionMode{ModeID: "plan"}, 10))
-			mutation := projectionApply(t, &session, projectionEvent(t, &session, observation))
-			refused := "mode refused"
-			if want := []core.MaterializedConfigResult{{ConfigID: "set-mode", Value: &refused}}; !reflect.DeepEqual(mutation.ConfigResults, want) {
+			mutation := projectionApply(t, &session, projectionEvent(t, &session, test.observation))
+			if want := []core.MaterializedConfigResult{{ConfigID: "set-mode", Value: test.result}}; !reflect.DeepEqual(mutation.ConfigResults, want) {
 				t.Fatalf("config results = %#v, want %#v", mutation.ConfigResults, want)
 			}
 		})

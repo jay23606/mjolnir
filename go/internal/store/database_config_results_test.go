@@ -27,13 +27,19 @@ type projectingConfigSession struct {
 	t         *testing.T
 	sessionID string
 	clear     bool
+	// currentMode is the session mode the view reports; empty reports none.
+	currentMode string
 }
 
 func (s *projectingConfigSession) CloneBox() client.SessionHandleBackend { return s }
 func (s *projectingConfigSession) SessionID() string                     { return s.sessionID }
 func (s *projectingConfigSession) IsStopped() bool                       { return false }
 func (s *projectingConfigSession) View() client.ManagedSessionView {
-	return client.ManagedSessionView{}
+	if s.currentMode == "" {
+		return client.ManagedSessionView{}
+	}
+	operational := core.RelayOperationalState{Modes: &acpschema.SessionModeState{CurrentModeID: acpschema.SessionModeId(s.currentMode)}}
+	return client.ManagedSessionView{Snapshot: &core.ManagedSessionSnapshot{Operational: core.NewSharedSnapshot(operational)}}
 }
 
 func (s *projectingConfigSession) EnqueueSync(context.Context) (client.PendingRelaySync, error) {
@@ -78,19 +84,28 @@ func TestRemovedQueuedConfigurationChangesAnswerTheirWaiters(t *testing.T) {
 	writer := InstallIsolatedTestWriter()
 	defer writer.Shutdown()
 
-	waiters := map[string]func(context.Context, client.SessionHandle, string) error{
-		"SetConfigWithID": func(ctx context.Context, handle client.SessionHandle, id string) error {
+	type waiter struct {
+		wait func(context.Context, client.SessionHandle, string) error
+		// currentMode is the session mode before the command is submitted.
+		currentMode string
+	}
+	setPlanMode := func(ctx context.Context, handle client.SessionHandle, id string) error {
+		return handle.ApplyPlanControl(ctx, id, core.PlanControlSetSessionMode{ModeID: "plan"})
+	}
+	waiters := map[string]waiter{
+		"SetConfigWithID": {wait: func(ctx context.Context, handle client.SessionHandle, id string) error {
 			_, err := handle.SetConfigWithID(ctx, id, "model", "gpt-9")
 			return err
-		},
-		"RestoreExecutionMode": func(ctx context.Context, handle client.SessionHandle, id string) error {
+		}},
+		"RestoreExecutionMode": {wait: func(ctx context.Context, handle client.SessionHandle, id string) error {
 			return handle.ApplyPlanControl(ctx, id, core.PlanControlRestoreExecutionMode{})
-		},
-		"SetSessionMode": func(ctx context.Context, handle client.SessionHandle, id string) error {
-			return handle.ApplyPlanControl(ctx, id, core.PlanControlSetSessionMode{ModeID: "plan"})
-		},
+		}},
+		"SetSessionMode": {wait: setPlanMode},
+		// The session already shows the requested mode, but this command
+		// never applied: its own result decides, not the current mode.
+		"SetSessionModeAlreadyCurrent": {wait: setPlanMode, currentMode: "plan"},
 	}
-	for name, wait := range waiters {
+	for name, w := range waiters {
 		for _, clear := range []bool{false, true} {
 			removal := map[bool]string{false: "RemoveQueuedPrompt", true: "ClearQueuedPrompts"}[clear]
 			sessionID := fmt.Sprintf("%s-%s", name, removal)
@@ -99,11 +114,11 @@ func TestRemovedQueuedConfigurationChangesAnswerTheirWaiters(t *testing.T) {
 				if err := SaveSession(&record); err != nil {
 					t.Fatal(err)
 				}
-				handle := client.NewSessionHandle(&projectingConfigSession{t: t, sessionID: sessionID, clear: clear})
+				handle := client.NewSessionHandle(&projectingConfigSession{t: t, sessionID: sessionID, clear: clear, currentMode: w.currentMode})
 				// The unfixed waiter polls to its own 60 second deadline.
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				err := wait(ctx, handle, "config-"+sessionID)
+				err := w.wait(ctx, handle, "config-"+sessionID)
 				if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "was removed") {
 					t.Fatalf("waiter returned %v, want the removal rejection", err)
 				}

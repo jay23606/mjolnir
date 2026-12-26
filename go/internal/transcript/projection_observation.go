@@ -993,11 +993,10 @@ func projectCommandCompleted(
 		if err := projectSteeredPrompt(current, index, event, &queue, outcome.QueuedCommandID, mutation); err != nil {
 			return err
 		}
-	case core.RelayCommandOutcomeConfigured:
+	case core.RelayCommandOutcomeConfigured, core.RelayCommandOutcomeSessionModeSet:
 		mutation.ConfigResults = append(mutation.ConfigResults, core.MaterializedConfigResult{ConfigID: commandID})
 	case core.RelayCommandOutcomeCancelled:
 	case core.RelayCommandOutcomeGoalControlled,
-		core.RelayCommandOutcomeSessionModeSet,
 		core.RelayCommandOutcomeCheckpointCompleted,
 		core.RelayCommandOutcomeCheckpointReleased,
 		core.RelayCommandOutcomeRecoveryFloorAdvanced,
