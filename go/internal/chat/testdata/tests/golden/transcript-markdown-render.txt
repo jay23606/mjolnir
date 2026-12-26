@@ -26,6 +26,21 @@ row 0 styles: " ":fg=None:mod=NONE | "Name":fg=None:mod=BOLD | "  ":fg=None:mod=
 row 1 styles: "───────  ───────":fg=Some(Rgb(151, 163, 163)):mod=NONE
 row 2 styles: " ":fg=None:mod=NONE | "alpha":fg=None:mod=NONE | " ":fg=None:mod=NONE | "  ":fg=None:mod=NONE | "     ":fg=None:mod=NONE | "7":fg=None:mod=NONE | " ":fg=None:mod=NONE
 
+=== character references never resolve to draw controls (60x6) ===
+rlo abctxt  esc [31m c1  del  nul �
+cr a
+b tab[] zwj 👨‍👩  link
+
+code · gox
+fn()
+row 0 styles: "rlo abctxt  esc [31m c1  del  nul �":fg=None:mod=NONE
+row 1 styles: "cr a":fg=None:mod=NONE
+row 2 styles: "b tab[\t] zwj 👨\u{200d}👩 ":fg=None:mod=NONE | "link":fg=Some(Rgb(239, 237, 232)):mod=UNDERLINED
+row 3 styles: <empty>
+row 4 styles: "code · gox":fg=Some(Rgb(151, 163, 163)):mod=BOLD
+row 5 styles: "fn()":fg=Some(Rgb(239, 237, 232)):mod=NONE
+row 2 link: "https://example.com/gpj.exe"
+
 === plain long path wrap at width 1 (1x108) ===
 b
 i

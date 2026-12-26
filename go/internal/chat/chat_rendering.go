@@ -1080,6 +1080,10 @@ func markdownLinesText(node ast.Node, source []byte) string {
 // markdownUnescape resolves the backslash escapes and the entity and numeric
 // character references of Markdown text, as goldmark's HTML writer does
 // while rendering, without HTML-escaping the result.
+//
+// The source was sanitized, but a reference can name any character, so what
+// it resolves to goes through the same rule: "&#x202e;" must not reorder the
+// line when a raw U+202E could not, and "&#x1b;" must not write an ESC.
 func markdownUnescape(source []byte) string {
 	var out strings.Builder
 	escaped := false
@@ -1102,7 +1106,7 @@ func markdownUnescape(source []byte) string {
 		if c == '&' {
 			if value, end, ok := markdownCharacterReference(source, i); ok {
 				out.Write(source[n:i])
-				out.WriteString(value)
+				out.WriteString(sanitizeTerminalText(value))
 				n = end
 				i = end - 1
 				escaped = false
