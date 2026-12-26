@@ -6019,6 +6019,10 @@ type RecoveryCandidate struct {
 	// IgnoredWorkspace is the workspace the worker's files record when it is
 	// not a safe one for this session. The scan turns it into a warning.
 	IgnoredWorkspace *string `json:"-"`
+	// MarkerError is why a bare SSH worker's ownership marker could not be read
+	// or did not match its session, nil when it was read. The scan reports it
+	// when the worker's workspace is refused as well.
+	MarkerError error `json:"-"`
 	// GuessedWorkspace is Locator's workspace when a bare SSH worker recorded
 	// no usable one and it was derived from its target's current
 	// workspace_prefix, else empty. That setting can differ from the one the

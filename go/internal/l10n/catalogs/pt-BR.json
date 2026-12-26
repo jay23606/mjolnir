@@ -6071,6 +6071,7 @@
     "target %s: %s was left out, because an earlier Move of session %s kept it as its source. To delete it, see: %s move-sources --session %s": "destino %s: %s foi omitido porque uma movimentação anterior da sessão %s o manteve como origem. Para excluí-lo, consulte: %s move-sources --session %s",
     "target %s: %s was left out, because an unfinished Move of session %s still needs it. Let the Move finish or retry it.": "destino %s: %s foi omitido porque uma movimentação inacabada da sessão %s ainda precisa dele. Aguarde o fim da movimentação ou tente novamente.",
     "target %s: %s; workers found there without a usable recorded workspace (%d) cannot be recovered until it is corrected": "destino %s: %s; até que o problema seja corrigido, não será possível recuperar os workers encontrados lá sem um espaço de trabalho utilizável registrado (%d)",
+    "target %s: the ownership marker of %d workers found there could not be read (%s)": "destino %s: não foi possível ler o marcador de propriedade de %d workers encontrados lá (%s)",
     "target %s: a Nitro sandbox runs on an SSH machine, not on this machine": "destino %s: um sandbox Nitro roda em uma máquina SSH, não nesta máquina",
     "target %s: a Windows SSH machine runs a bare harness only": "destino %s: uma máquina SSH com Windows só roda um harness bare",
     "target %s: an EC2 machine runs a bare harness only": "destino %s: uma máquina EC2 só roda um harness bare",

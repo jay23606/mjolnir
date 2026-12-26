@@ -521,6 +521,11 @@ func (c *Controller) settleBareWorkspaces(scan *OrphanScan) {
 	type unplaced struct {
 		reason  error
 		workers int
+
+		// markerReason is the first unread marker among the refused workers,
+		// and unreadMarkers counts every such worker.
+		markerReason  error
+		unreadMarkers int
 	}
 	refused := map[string]unplaced{}
 	kept := scan.Candidates[:0]
@@ -534,6 +539,12 @@ func (c *Controller) settleBareWorkspaces(scan *OrphanScan) {
 			target := refused[candidate.TargetTemplateID]
 			_, target.reason = configuredBareWorkspace(template, candidate.SessionID)
 			target.workers++
+			if candidate.MarkerError != nil {
+				target.unreadMarkers++
+				if target.markerReason == nil {
+					target.markerReason = candidate.MarkerError
+				}
+			}
 			refused[candidate.TargetTemplateID] = target
 			continue
 		}
@@ -544,6 +555,10 @@ func (c *Controller) settleBareWorkspaces(scan *OrphanScan) {
 		target := refused[targetID]
 		scan.Warnings = append(scan.Warnings, l10n.Msg("target %s: %s; workers found there without a usable recorded workspace (%d) cannot be recovered until it is corrected",
 			targetID, target.reason, target.workers))
+		if target.unreadMarkers > 0 {
+			scan.Warnings = append(scan.Warnings, l10n.Msg("target %s: the ownership marker of %d workers found there could not be read (%s)",
+				targetID, target.unreadMarkers, target.markerReason))
+		}
 	}
 }
 
@@ -1812,7 +1827,7 @@ func sshBareCandidates(group []string, template core.TargetTemplateSshBare, stdo
 		if filterSessionID != "" && sessionID != filterSessionID {
 			continue
 		}
-		marker, recorded, marked := readRecoveryMarker(&host, core.SshBareWorkerRoot(ssh.Os, sessionID), sessionID, executor)
+		marker, recorded, markerErr := readRecoveryMarker(&host, core.SshBareWorkerRoot(ssh.Os, sessionID), sessionID, executor)
 		if err := scanStopped(executor); err != nil {
 			return nil, err
 		}
@@ -1845,7 +1860,8 @@ func sshBareCandidates(group []string, template core.TargetTemplateSshBare, stdo
 			IgnoredWorkspace: ignored,
 			GuessedWorkspace: guessed,
 		}
-		applyRecoveryOwnership(&candidate, marker, marked, group)
+		applyRecoveryOwnership(&candidate, marker, markerErr == nil, group)
+		candidate.MarkerError = markerErr
 		candidates = append(candidates, candidate)
 	}
 	return candidates, nil
@@ -2010,18 +2026,18 @@ func readRecoveryOwnership(template core.TargetTemplate, candidate *core.Recover
 		slog.Debug("could not derive a recovery worker root", "session_id", candidate.SessionID, "error", err.Error())
 		return core.WorkerOwnership{}, false
 	}
-	marker, _, ok := readRecoveryMarker(&backend, root, candidate.SessionID, executor)
-	return marker, ok
+	marker, _, err := readRecoveryMarker(&backend, root, candidate.SessionID, executor)
+	return marker, err == nil
 }
 
 // readRecoveryMarker reads the ownership marker in a worker's root, and with it
 // the workspace the worker's peer metadata records, nil when it has none. One
-// command reads both, since a scan does this for every worker. ok is false when
-// there is no marker to read, or it names another session. backend only has to
-// reach the host: a bare SSH worker's workspace is not known yet.
-func readRecoveryMarker(backend *core.TargetsTargetLocator, root, sessionID string, executor core.CommandExecutor) (marker core.WorkerOwnership, workspace *string, ok bool) {
+// command reads both, since a scan does this for every worker. err says why
+// there is no marker to use: it could not be read, or it names another session.
+// backend only has to reach the host: a bare SSH worker's workspace is not known
+// yet.
+func readRecoveryMarker(backend *core.TargetsTargetLocator, root, sessionID string, executor core.CommandExecutor) (marker core.WorkerOwnership, workspace *string, err error) {
 	var data []byte
-	var err error
 	if _, windows := targets.WindowsTargetOf(backend); windows {
 		data, err = targets.OperationsFor(backend, workerstaging.ControlWorker{}).
 			ReadWindowsWorkerOwnership(executor, root)
@@ -2039,12 +2055,12 @@ func readRecoveryMarker(backend *core.TargetsTargetLocator, root, sessionID stri
 	}
 	if err != nil {
 		slog.Debug("could not read a recovery worker ownership marker", "session_id", sessionID, "error", err.Error())
-		return core.WorkerOwnership{}, nil, false
+		return core.WorkerOwnership{}, nil, err
 	}
 	records := json.NewDecoder(bytes.NewReader(data))
 	if err := records.Decode(&marker); err != nil {
 		slog.Debug("recovery worker ownership marker was not valid JSON", "session_id", sessionID, "error", err.Error())
-		return core.WorkerOwnership{}, nil, false
+		return core.WorkerOwnership{}, nil, fmt.Errorf("the marker is not valid JSON: %w", err)
 	}
 	if marker.Version < 1 || marker.Version > core.WorkerOwnershipVersion ||
 		marker.SessionID != sessionID {
@@ -2052,7 +2068,7 @@ func readRecoveryMarker(backend *core.TargetsTargetLocator, root, sessionID stri
 			"session_id", sessionID,
 			"marker_session_id", marker.SessionID,
 			"marker_version", marker.Version)
-		return core.WorkerOwnership{}, nil, false
+		return core.WorkerOwnership{}, nil, fmt.Errorf("the marker does not match session %s", sessionID)
 	}
 	var peer core.WorkerPeerInfo
 	if err := records.Decode(&peer); err != nil {
@@ -2062,7 +2078,7 @@ func readRecoveryMarker(backend *core.TargetsTargetLocator, root, sessionID stri
 	} else if peer.SessionID == sessionID {
 		workspace = peer.Workspace
 	}
-	return marker, workspace, true
+	return marker, workspace, nil
 }
 
 // noOrphanError is that a scan did not find the worker, as opposed to finding

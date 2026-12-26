@@ -28499,6 +28499,11 @@
         "internal/controller/controller_recovery_scan.go"
       ]
     },
+    "target %s: the ownership marker of %d workers found there could not be read (%s)": {
+      "in": [
+        "internal/controller/controller_recovery_scan.go"
+      ]
+    },
     "target %s: a Nitro sandbox runs on an SSH machine, not on this machine": {
       "in": [
         "internal/core/config_machines.go"

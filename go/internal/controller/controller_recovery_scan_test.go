@@ -1681,6 +1681,45 @@ func TestABareSSHOrphanIsRecoveredAtTheWorkspaceItsWorkerRecords(t *testing.T) {
 	}
 }
 
+// A worker whose ownership marker cannot be read, on a target whose prefix is
+// refused, is reported with the unread marker as well as the refused prefix
+// (#3113).
+func TestABareSSHWorkerWhoseMarkerCannotBeReadSaysSo(t *testing.T) {
+	if !isolatedScan(t) {
+		return
+	}
+	installIsolatedWriter(t)
+	state := core.NewStateState()
+	requireNoError(t, store.SaveState(&state))
+	const sessionID = "0123456789abcdef0123456789abcdef"
+	config := core.DefaultConfig()
+	config.Targets["box"] = core.TargetTemplateSshBare{SSH: core.SshConnection{Host: "box.test"}, WorkspacePrefix: "./"}
+	controller := Controller{Config: config, State: core.NewStateState()}
+	// A truncated marker: the worker's files are there, but the marker is not
+	// valid JSON.
+	host := bareMarkerHost(map[string]string{sessionID: `{"version":3,"session_id":`}, nil)
+
+	scan := controller.ScanOrphanWorkers(host, false)
+
+	if len(scan.Candidates) != 0 {
+		t.Fatalf("the worker should not be a candidate: %+v", scan)
+	}
+	var warnings []string
+	for _, warning := range scan.Warnings {
+		warnings = append(warnings, warning.English())
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{`workspace_prefix "./" must name`, "the ownership marker of 1 workers found there could not be read"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the scan warnings do not say %q: %s", want, joined)
+		}
+	}
+	err := controller.adoptOrphanWorker(context.Background(), sessionID, "box", nil, nil, false, host)
+	if err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Errorf("adoption does not say the marker could not be read: %v", err)
+	}
+}
+
 func TestDestroyingAnUnownedBareSSHOrphanReportsOnlyRecordedWorkspaces(t *testing.T) {
 	if !isolatedScan(t) {
 		return
