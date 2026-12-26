@@ -207,8 +207,15 @@ func (w *markdownWriter) flushText() {
 	if w.pendingText == "" {
 		return
 	}
-	text := w.pendingText
+	// Character references resolve after the caller sanitized the source,
+	// so the run is sanitized again as a whole: "&#x202e;" must not reorder
+	// the line, "&#x1b;[31m" is one escape sequence even where the parser
+	// split it at the bracket, and "&#13;&#10;" is one line break.
+	text := sanitizeTerminalText(w.pendingText)
 	w.pendingText = ""
+	if text == "" {
+		return
+	}
 	w.pushLinkified(text, w.style)
 }
 
@@ -505,8 +512,10 @@ func markdownLines(source string, bodyStyle, accentStyle Style, width int) []log
 			case markdownTagCodeBlock:
 				writer.finishBlock()
 				language := l10n.T("code")
-				if event.fenced && event.text != "" {
-					language = l10n.F("code · %s", event.text)
+				// The info string resolves references too, and the header
+				// is one line.
+				if info := core.SanitizeTerminalLine(event.text); event.fenced && info != "" {
+					language = l10n.F("code · %s", info)
 				}
 				writer.lines = append(writer.lines, logicalLine{
 					line: LineFrom(StyledSpan(language, Style{}.Foreground(ThemePalette().Muted).Add(ModifierBold))),
@@ -1080,11 +1089,6 @@ func markdownLinesText(node ast.Node, source []byte) string {
 // markdownUnescape resolves the backslash escapes and the entity and numeric
 // character references of Markdown text, as goldmark's HTML writer does
 // while rendering, without HTML-escaping the result.
-//
-// The source was sanitized, but a reference can name any character, so the
-// result goes through the same rule again: "&#x202e;" must not reorder the
-// line when a raw U+202E could not, "&#x1b;[31m" must not start an escape
-// sequence, and "&#13;&#10;" is one line break, as a raw CRLF is.
 func markdownUnescape(source []byte) string {
 	var out strings.Builder
 	escaped := false
@@ -1117,7 +1121,7 @@ func markdownUnescape(source []byte) string {
 		escaped = c == '\\' && !escaped
 	}
 	out.Write(source[n:])
-	return sanitizeTerminalText(out.String())
+	return out.String()
 }
 
 // markdownCharacterReference reads the entity or numeric character
