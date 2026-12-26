@@ -641,6 +641,62 @@ func TestResumeAndRollbackPreserveEditsCommittedAfterTheirSnapshot(t *testing.T)
 
 // setSessionACPTitleAtProjectionTest is Rust's
 // set_session_acp_title_at_projection_test.
+func TestSetSessionContainerSettingsRefusesStaleSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "container-settings.sqlite3")
+	original := session("container-settings-owner", "project")
+	if err := SaveSessionTo(path, &original); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+
+	var sized core.SessionResourceAllocation = core.SessionResourceAllocationContainer{Cpus: 4, MemoryBytes: 8 << 30}
+	kept := core.AdditionalMount{Source: "/kept", Destination: "/kept", Access: core.MountAccessRo}
+	removed := core.AdditionalMount{Source: "/removed", Destination: "/removed", Access: core.MountAccessRo}
+	if err := setSessionContainerSettingsTo(path, original.ID, sized, []core.AdditionalMount{kept, removed}, "2026-11-13T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	// The save validated against the settings read here.
+	seen := loadedSession(loadSessionWith(connection, original.ID, configuredSessionsRoot()))
+	validated := SessionContainerSettings{ResourceAllocation: seen.ResourceAllocation, AdditionalMounts: seen.AdditionalMounts}
+	if len(validated.AdditionalMounts) != 2 {
+		t.Fatalf("mounts = %#v, want both directories", validated.AdditionalMounts)
+	}
+
+	// An overlapping save removes the second directory.
+	if err := setSessionContainerSettingsIfUnchangedTo(path, original.ID, validated, sized, []core.AdditionalMount{kept}, "2026-11-13T00:01:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	afterRemoval := loadedSession(loadSessionWith(connection, original.ID, configuredSessionsRoot()))
+
+	// A size-only save validated before that removal must not write it back.
+	var larger core.SessionResourceAllocation = core.SessionResourceAllocationContainer{Cpus: 8, MemoryBytes: 16 << 30}
+	err = setSessionContainerSettingsIfUnchangedTo(path, original.ID, validated, larger, []core.AdditionalMount{kept, removed}, "2026-11-13T00:02:00Z")
+	refusal, ok := core.RefusalOf(err)
+	if !ok || refusal.Message() != "container settings changed; reopen and try again" {
+		t.Fatalf("stale save error = %v, want the container settings refusal", err)
+	}
+	if current := loadedSession(loadSessionWith(connection, original.ID, configuredSessionsRoot())); !reflect.DeepEqual(current, afterRemoval) {
+		t.Fatalf("refused save changed the record: %#v, want %#v", current, afterRemoval)
+	}
+
+	// A save validated against the record as it now stands is written.
+	current := SessionContainerSettings{ResourceAllocation: afterRemoval.ResourceAllocation, AdditionalMounts: afterRemoval.AdditionalMounts}
+	if err := setSessionContainerSettingsIfUnchangedTo(path, original.ID, current, larger, []core.AdditionalMount{kept}, "2026-11-13T00:03:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	saved := loadedSession(loadSessionWith(connection, original.ID, configuredSessionsRoot()))
+	if !reflect.DeepEqual(saved.ResourceAllocation, larger) {
+		t.Fatalf("allocation = %#v, want %#v", saved.ResourceAllocation, larger)
+	}
+	if !reflect.DeepEqual(saved.AdditionalMounts, []core.AdditionalMount{kept}) {
+		t.Fatalf("mounts = %#v, want only the kept directory", saved.AdditionalMounts)
+	}
+}
+
 func setSessionACPTitleAtProjectionTest(connection Queryer, sessionID string, ordinal uint64, digest string, title *string) error {
 	generation, err := generationWith(connection, sessionID)
 	if err != nil {

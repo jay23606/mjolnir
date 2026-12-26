@@ -72,7 +72,10 @@ func (r *RuntimeState) setContainerSettings(ctx context.Context, sessionID strin
 	defer cancelPreparation.Cancel()
 	type prepared struct {
 		plan *targets.RetainedContainer
-		err  error
+		// expected is the stored settings the validation read; the save
+		// refuses if they have changed since.
+		expected store.SessionContainerSettings
+		err      error
 	}
 	preparing := core.SpawnBlockingIn(ctx, func() prepared {
 		if sessionruntime.MoveOwnsSession(sessionID) {
@@ -87,7 +90,14 @@ func (r *RuntimeState) setContainerSettings(ctx context.Context, sessionID strin
 			return prepared{err: err}
 		}
 		if !replaces {
-			return prepared{err: loaded.ValidateSessionContainerSettings(sessionID, settings.ResourceAllocation, settings.Mounts, executor)}
+			expected, err := loaded.SessionContainerSettingsSnapshot(sessionID)
+			if err != nil {
+				return prepared{err: err}
+			}
+			if err := loaded.ValidateSessionContainerSettings(sessionID, settings.ResourceAllocation, settings.Mounts, executor); err != nil {
+				return prepared{err: err}
+			}
+			return prepared{expected: expected}
 		}
 		return prepared{plan: &plan}
 	})
@@ -111,6 +121,7 @@ func (r *RuntimeState) setContainerSettings(ctx context.Context, sessionID strin
 	if err != nil {
 		return core.ContainerUpgradePreview{}, false, err
 	}
+	expected := outcome.expected
 	saving := core.Spawn(func() error {
 		defer admission.Release()
 		background := context.Background()
@@ -122,7 +133,7 @@ func (r *RuntimeState) setContainerSettings(ctx context.Context, sessionID strin
 			if err != nil {
 				return err
 			}
-			return loaded.SaveValidatedSessionContainerSettings(sessionID, settings.ResourceAllocation, settings.Mounts, settings.MountHistory)
+			return loaded.SaveValidatedSessionContainerSettings(sessionID, expected, settings.ResourceAllocation, settings.Mounts, settings.MountHistory)
 		}).Join(background)
 		if err != nil {
 			return fmt.Errorf("container settings persistence task panicked: %w", err)

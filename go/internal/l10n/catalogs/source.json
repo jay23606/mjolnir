@@ -23415,6 +23415,11 @@
         "internal/daemon/daemon_capacity.go"
       ]
     },
+    "container settings changed; reopen and try again": {
+      "in": [
+        "internal/store/database_sessions.go"
+      ]
+    },
     "container settings replacement cancelled": {
       "in": [
         "internal/cli/main.go"

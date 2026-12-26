@@ -3741,19 +3741,67 @@ func setNativeSessionHiddenTo(path string, harness core.HarnessKind, nativeSessi
 	return err
 }
 
+// SessionContainerSettings is the stored size override and attached
+// directories of one session.
+type SessionContainerSettings struct {
+	ResourceAllocation core.SessionResourceAllocation
+	AdditionalMounts   []core.AdditionalMount
+}
+
+// equal reports whether both hold the same size override and the same
+// directories in the same order. A nil and an empty directory list are equal.
+func (s SessionContainerSettings) equal(other SessionContainerSettings) bool {
+	if !reflect.DeepEqual(s.ResourceAllocation, other.ResourceAllocation) {
+		return false
+	}
+	if len(s.AdditionalMounts) == 0 && len(other.AdditionalMounts) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(s.AdditionalMounts, other.AdditionalMounts)
+}
+
 // SetSessionContainerSettings changes only the per-session container
 // provisioning inputs: the size overrides and the attached directories.
 // Everything else the session row owns is left to its own writer. A nil
-// allocation clears the size override.
+// allocation clears the size override. It does not check what is stored;
+// a change validated against a snapshot uses SetSessionContainerSettingsIfUnchanged.
 func SetSessionContainerSettings(sessionID string, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {
+	return setSessionContainerSettings(sessionID, nil, allocation, mounts, updatedAt)
+}
+
+// SetSessionContainerSettingsIfUnchanged is SetSessionContainerSettings for a
+// change validated against expected. Inside the write transaction it compares
+// expected with the stored settings and refuses when they differ, so a save
+// that overlaps another cannot write back a directory the other save removed.
+func SetSessionContainerSettingsIfUnchanged(sessionID string, expected SessionContainerSettings, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {
+	return setSessionContainerSettings(sessionID, &expected, allocation, mounts, updatedAt)
+}
+
+func setSessionContainerSettings(sessionID string, expected *SessionContainerSettings, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {
 	mountsCopy := append([]core.AdditionalMount(nil), mounts...)
+	var expectedCopy *SessionContainerSettings
+	if expected != nil {
+		expectedCopy = &SessionContainerSettings{
+			ResourceAllocation: expected.ResourceAllocation,
+			AdditionalMounts:   append([]core.AdditionalMount(nil), expected.AdditionalMounts...),
+		}
+	}
 	_, err := submitDatabaseWrite("set_session_container_settings", func(*Connection) (unitResult, error) {
-		return unitResult{}, setSessionContainerSettingsTo(DatabasePath(), sessionID, allocation, mountsCopy, updatedAt)
+		return unitResult{}, writeSessionContainerSettingsTo(DatabasePath(), sessionID, expectedCopy, allocation, mountsCopy, updatedAt)
 	})
 	return err
 }
 
+// setSessionContainerSettingsTo writes without a snapshot check.
 func setSessionContainerSettingsTo(path string, sessionID string, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {
+	return writeSessionContainerSettingsTo(path, sessionID, nil, allocation, mounts, updatedAt)
+}
+
+func setSessionContainerSettingsIfUnchangedTo(path string, sessionID string, expected SessionContainerSettings, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {
+	return writeSessionContainerSettingsTo(path, sessionID, &expected, allocation, mounts, updatedAt)
+}
+
+func writeSessionContainerSettingsTo(path string, sessionID string, expected *SessionContainerSettings, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {
 	if isRustBlank(updatedAt) {
 		return errors.New("session update timestamp is empty")
 	}
@@ -3777,10 +3825,47 @@ func setSessionContainerSettingsTo(path string, sessionID string, allocation cor
 	if restarting {
 		return core.RefusalPreconditionf("finish Restart or suspend the session before changing container settings")
 	}
+	if expected != nil {
+		stored, err := loadSessionContainerSettings(tx, sessionID)
+		if err != nil {
+			return err
+		}
+		if !stored.equal(*expected) {
+			return core.RefusalPreconditionf("container settings changed; reopen and try again")
+		}
+	}
 	if err := writeContainerSettings(tx, sessionID, allocation, mounts, updatedAt); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// loadSessionContainerSettings reads the stored size override and attached
+// directories, decoded the same way the session loader decodes them.
+func loadSessionContainerSettings(connection Queryer, sessionID string) (SessionContainerSettings, error) {
+	var allocation *string
+	if err := connection.QueryRow("SELECT resource_allocation FROM sessions WHERE session_id = ?1", sessionID).Scan(&allocation); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return SessionContainerSettings{}, fmt.Errorf("unknown session %s", sessionID)
+		}
+		return SessionContainerSettings{}, err
+	}
+	var settings SessionContainerSettings
+	if allocation != nil {
+		decoded, err := core.UnmarshalSessionResourceAllocationJSON([]byte(*allocation))
+		if err != nil {
+			return SessionContainerSettings{}, err
+		}
+		settings.ResourceAllocation = decoded
+	}
+	state := core.NewStateState()
+	state.Sessions.Insert(sessionID, core.SessionRecord{})
+	if err := loadMountsSelected(connection, &state, &sessionID); err != nil {
+		return SessionContainerSettings{}, err
+	}
+	record, _ := state.Sessions.Get(sessionID)
+	settings.AdditionalMounts = record.AdditionalMounts
+	return settings, nil
 }
 
 func writeContainerSettings(tx *Transaction, sessionID string, allocation core.SessionResourceAllocation, mounts []core.AdditionalMount, updatedAt string) error {

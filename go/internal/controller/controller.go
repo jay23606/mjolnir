@@ -1933,10 +1933,29 @@ func (c *Controller) ValidateSessionContainerSettings(sessionID string, resource
 	return core.ValidateAdditionalMounts(additionalMounts)
 }
 
+// SessionContainerSettingsSnapshot is the stored container settings a change
+// is validated against. Take it from the same load as the validation and pass
+// it to SaveValidatedSessionContainerSettings, so the save refuses if the
+// stored settings changed in between.
+func (c *Controller) SessionContainerSettingsSnapshot(sessionID string) (store.SessionContainerSettings, error) {
+	session := c.State.Sessions.GetShared(sessionID)
+	if session == nil {
+		return store.SessionContainerSettings{}, fmt.Errorf("unknown session %s", sessionID)
+	}
+	return store.SessionContainerSettings{
+		ResourceAllocation: session.ResourceAllocation,
+		AdditionalMounts:   slices.Clone(session.AdditionalMounts),
+	}, nil
+}
+
 // Record the per-session container size overrides and attached
 // directories. Nothing is applied to a running container: the values are
 // read the next time the session's container is created.
 func (c *Controller) UpdateSessionContainerSettings(sessionID string, resourceAllocation core.SessionResourceAllocation, additionalMounts []core.AdditionalMount, mountHistory *[]string, executor core.CommandExecutor) error {
+	expected, err := c.SessionContainerSettingsSnapshot(sessionID)
+	if err != nil {
+		return err
+	}
 	if err := c.ValidateSessionContainerSettings(sessionID, resourceAllocation, additionalMounts, executor); err != nil {
 		return err
 	}
@@ -1945,11 +1964,12 @@ func (c *Controller) UpdateSessionContainerSettings(sessionID string, resourceAl
 		return err
 	}
 	defer admission.Release()
-	return c.SaveValidatedSessionContainerSettings(sessionID, resourceAllocation, additionalMounts, mountHistory)
+	return c.SaveValidatedSessionContainerSettings(sessionID, expected, resourceAllocation, additionalMounts, mountHistory)
 }
 
-// Persist settings after validation. The caller holds upgrade admission.
-func (c *Controller) SaveValidatedSessionContainerSettings(sessionID string, resourceAllocation core.SessionResourceAllocation, additionalMounts []core.AdditionalMount, mountHistory *[]string) error {
+// Persist settings after validation against expected, the snapshot taken with
+// the validation. The caller holds upgrade admission.
+func (c *Controller) SaveValidatedSessionContainerSettings(sessionID string, expected store.SessionContainerSettings, resourceAllocation core.SessionResourceAllocation, additionalMounts []core.AdditionalMount, mountHistory *[]string) error {
 	record := c.State.Sessions.GetShared(sessionID)
 	if record == nil {
 		return fmt.Errorf("unknown session %s", sessionID)
@@ -1960,7 +1980,7 @@ func (c *Controller) SaveValidatedSessionContainerSettings(sessionID string, res
 		host, hasHost = core.MountHistoryHost(template)
 	}
 	updatedAt := now()
-	if err := store.SetSessionContainerSettings(sessionID, resourceAllocation, additionalMounts, updatedAt); err != nil {
+	if err := store.SetSessionContainerSettingsIfUnchanged(sessionID, expected, resourceAllocation, additionalMounts, updatedAt); err != nil {
 		return err
 	}
 	if hasHost {
