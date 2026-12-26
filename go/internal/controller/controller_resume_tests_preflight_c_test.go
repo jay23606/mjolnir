@@ -192,19 +192,44 @@ func TestRemovedRawHostPreviewsTheSelectedMirrorWithoutASourceProbe(t *testing.T
 			}).unpack()
 			return err
 		}
-		for _, check := range []struct {
-			classification TargetLossClassification
-			want           string
-		}{
-			{reachable, previewRefusal.Message()},
-			{nil, "Loss of SSH host gone.example.test is unconfirmed. Restore access and resume this session there."},
-		} {
-			var accepted atomic.Bool
-			err := resume("codex", "podman", check.classification, preflightProbe(0), &accepted)
-			if refusal, ok := core.RefusalOf(err); !ok || !refusal.IsFinal() || refusal.Message() != check.want || accepted.Load() {
-				t.Errorf("%#v: Resume answered %v, want %q", check.classification, err, check.want)
-			}
+		// The refusal comes before Resume runs a command or builds a
+		// temporary archive: a file where the archive directory belongs makes
+		// building one fail.
+		var commands atomic.Int32
+		counting := func(executor core.CommandExecutor) *ctlTestExecutor {
+			return &ctlTestExecutor{execute: func(command *core.CommandSpec) (core.CommandOutput, error) {
+				commands.Add(1)
+				return executor.Execute(command)
+			}}
 		}
+		archiveDirectory := core.CurrentDataLayout().MirrorArchiveTempDir()
+		withoutArchiveDirectory := func(check func()) {
+			t.Helper()
+			requireNoError(t, os.RemoveAll(archiveDirectory))
+			requireNoError(t, os.MkdirAll(filepath.Dir(archiveDirectory), 0o777))
+			requireNoError(t, os.WriteFile(archiveDirectory, nil, 0o666))
+			commands.Store(0)
+			check()
+			if ran := commands.Load(); ran != 0 {
+				t.Errorf("Resume ran %d commands before refusing", ran)
+			}
+			requireNoError(t, os.Remove(archiveDirectory))
+		}
+		withoutArchiveDirectory(func() {
+			for _, check := range []struct {
+				classification TargetLossClassification
+				want           string
+			}{
+				{reachable, previewRefusal.Message()},
+				{nil, "Loss of SSH host gone.example.test is unconfirmed. Restore access and resume this session there."},
+			} {
+				var accepted atomic.Bool
+				err := resume("codex", "podman", check.classification, counting(preflightProbe(0)), &accepted)
+				if refusal, ok := core.RefusalOf(err); !ok || !refusal.IsFinal() || refusal.Message() != check.want || accepted.Load() {
+					t.Errorf("%#v: Resume answered %v, want %q", check.classification, err, check.want)
+				}
+			}
+		})
 		if _, err := controller.PreflightResumeRepositorySourcesWithToken(id, "lost-host", nil, preflightProbe(0)); err != nil {
 			t.Fatalf("preflight on the reachable host answered %v", err)
 		}
@@ -259,11 +284,13 @@ func TestRemovedRawHostPreviewsTheSelectedMirrorWithoutASourceProbe(t *testing.T
 			{nil, false, unconfirmed},
 			{TargetLossClassificationMissing{}, false, unconfirmed},
 		} {
-			var admitted atomic.Bool
-			err := resume("codex", "podman", check.classification, workerProbe(check.fail), &admitted)
-			if refusal, ok := core.RefusalOf(err); !ok || !refusal.IsFinal() || refusal.Message() != check.want || admitted.Load() {
-				t.Errorf("%T probe failure=%v: Resume answered %v, accepted=%v, want %q", check.classification, check.fail, err, admitted.Load(), check.want)
-			}
+			withoutArchiveDirectory(func() {
+				var admitted atomic.Bool
+				err := resume("codex", "podman", check.classification, counting(workerProbe(check.fail)), &admitted)
+				if refusal, ok := core.RefusalOf(err); !ok || !refusal.IsFinal() || refusal.Message() != check.want || admitted.Load() {
+					t.Errorf("%T probe failure=%v: Resume answered %v, accepted=%v, want %q", check.classification, check.fail, err, admitted.Load(), check.want)
+				}
+			})
 		}
 		checkRepair := func(profile, target string) {
 			t.Helper()

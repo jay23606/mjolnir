@@ -249,7 +249,7 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 		case loss != nil:
 			condition = resumeEnvironmentAbsent{}
 		case c.resumeLeavesHostToDaemon(&previous, targetID):
-			// Refused below in the daemon's words unless it confirmed a loss.
+			// Refused below, once the plan is known, in the daemon's words.
 		default:
 			condition = classifyResumeEnvironment(ctx, c, sessionID, executor)
 		}
@@ -514,6 +514,15 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 	if err != nil {
 		return none, err
 	}
+	// Only a confirmed loss converts a remote raw checkout. Any other
+	// answer refuses here, in preflight's order, before the restore reads
+	// sources or builds an archive.
+	if plan == client.ResumePlanNeedsDaemonDecision && loss == nil {
+		if _, noSource := selectedSource.(restoreSourceNone); noSource && moveOperation == nil {
+			return none, noRecoveryCopyRefusal()
+		}
+		return none, remoteRawRecoveryRefusal(&previous, classification)
+	}
 	sourceToken := c.lazySessionGithubToken(ctx, sessionID)
 	var verifiedArchive verifiedResumeArchive
 	if moveOperation != nil && moveOperation.SourceSnapshot != nil {
@@ -586,10 +595,10 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 			verifiedArchive = *archive
 		case restoreSourceMirror:
 			// Every raw checkout the plan converts, attached or managed, is
-			// rebuilt for its workspace. A lost host's checkout converts only
-			// once the daemon has confirmed the loss (resolved below).
+			// rebuilt for its workspace. A lost host's checkout reaches here
+			// only once the daemon has confirmed the loss (resolved below).
 			convertingRaw := plan == client.ResumePlanRawToWorkspace ||
-				(plan == client.ResumePlanNeedsDaemonDecision && loss != nil)
+				plan == client.ResumePlanNeedsDaemonDecision
 			if convertingRaw && selection.Mirror != nil && selection.Mirror.Manifest().HistoryOnly {
 				conversion, err := planHistoryOnlyRawConversion(&previous, checkout, plan, &c.Config, executor)
 				if err != nil {
@@ -643,9 +652,6 @@ func (c *Controller) resumeSessionWithOriginUnderPermit(ctx context.Context, ses
 		return !(repository.Metadata.ReviewRefsMetadataOnly || repository.Metadata.PlainDirectory)
 	})
 	if plan == client.ResumePlanNeedsDaemonDecision {
-		if loss == nil {
-			return none, remoteRawRecoveryRefusal(&previous, classification)
-		}
 		if selectedIsLegacy {
 			if _, err := lostRawLegacyRepository(archiveManifest); err != nil {
 				return none, err
