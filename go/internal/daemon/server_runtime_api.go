@@ -3429,15 +3429,18 @@ func (a *ApiBackend) ParkSubagent(ctx context.Context, childSessionID string, co
 	return a.exports.ParkSubagent(ctx, childSessionID, completedOrdinal)
 }
 
-// Refuse an export that needs the target when the session no longer has
-// one. The record drops its locator on stop, so this is the honest answer
-// rather than a command that cannot be addressed anywhere.
+// Refuse an export that needs a live checkout. The question is answered by
+// controller.ExportReadsCheckpoint, the same owner the patch and bundle
+// exports ask: a session with no target, or a stopped one that keeps its
+// locator while cleanup is deferred, has no checkout to run a worker command
+// against. The record drops its locator on stop in the usual case, so this is
+// the honest answer rather than a command that cannot be addressed anywhere.
 func (a *ApiBackend) requireLiveTarget(sessionID string) error {
 	record, found := a.exports.SessionRecord(sessionID)
 	if !found {
 		return core.RefusalPreconditionf("unknown session %s", sessionID)
 	}
-	if record.Target == nil {
+	if controller.ExportReadsCheckpoint(&record) {
 		if _, life, _, found := a.exports.ChildParkSnapshot(sessionID); found && (life == core.ChildLifeAutoSuspended || life == core.ChildLifeAutoSuspending) {
 			return core.RefusalPreconditionf("session %s was auto-suspended while idle and has no live target; send_message to it or run `mj resume %s` first", sessionID, sessionID)
 		}

@@ -709,6 +709,27 @@ func TestAutoSuspendLiveTargetGuidance(t *testing.T) {
 	}
 }
 
+// A stopped session that keeps its target while cleanup is deferred has no
+// checkout to read, as controller.ExportReadsCheckpoint says, so the live
+// export refusal must hold for it too.
+func TestRequireLiveTargetRefusesStoppedSessionThatKeepsItsTarget(t *testing.T) {
+	exports := newParkingTestExports(core.SessionStateStopped, nil, true)
+	exports.mu.Lock()
+	record := exports.records["child-1"]
+	record.Target = core.TargetLocatorLocalBare{WorkerRoot: t.TempDir()}
+	exports.records["child-1"] = record
+	exports.mu.Unlock()
+	backend := NewApiBackend(client.NewSessionControl(noActorBackend{}), nil, exports)
+	err := backend.requireLiveTarget("child-1")
+	if err == nil || !strings.Contains(err.Error(), "no live target") {
+		t.Fatalf("stopped session with a target: requireLiveTarget = %v, want a refusal", err)
+	}
+	exports.setChildState(core.SessionStateRunning)
+	if err := backend.requireLiveTarget("child-1"); err != nil {
+		t.Fatalf("running session with a target: requireLiveTarget = %v, want nil", err)
+	}
+}
+
 type idleMailboxProbe struct{ wakes int }
 
 func (p *idleMailboxProbe) SessionRecord(id string) (core.SessionRecord, bool) {
