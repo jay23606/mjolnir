@@ -5095,6 +5095,7 @@
     "credits available": "créditos disponibles",
     "current profile": "perfil actual",
     "current target": "destino actual",
+    "d removes · Tab moves": "d quitar · Tab cambiar de campo",
     "d: dismiss failure": "d: descartar el fallo",
     "daemon acceptance was not confirmed; check session status before retrying": "el daemon no confirmó la aceptación; comprueba el estado de la sesión antes de reintentar",
     "daemon container %s disappeared before launch": "el contenedor del daemon %s desapareció antes del inicio",
